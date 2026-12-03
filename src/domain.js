@@ -45,7 +45,12 @@ function summarize(data, count, now = new Date()) {
 class ReminderClock {
   constructor(settings, now = Date.now()) { this.settings = settings; this.blockers = new Set(); this.reset(now); }
   reset(now = Date.now(), minutes = this.settings.interval) { this.due = now + minutes * 60000; this.lastTick = now; }
-  block(reason, value, now = Date.now()) { if (value) this.blockers.add(reason); else this.blockers.delete(reason); this.reset(now); }
+  block(reason, value, now = Date.now()) {
+    // 重复的亮屏或解锁通知不应推迟已经安排好的提醒。
+    if (this.blockers.has(reason) === value) return false;
+    if (value) this.blockers.add(reason); else this.blockers.delete(reason);
+    this.reset(now); return true;
+  }
   tick(now, total, goal) {
     // 时钟跳变或系统长时间暂停后重新计时，避免堆积过期提醒。
     if (now - this.lastTick > 90000 || now < this.lastTick) this.reset(now);

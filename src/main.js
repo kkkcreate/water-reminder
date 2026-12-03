@@ -5,6 +5,7 @@ const { spawn } = require('node:child_process');
 const { Store } = require('./store');
 const { dateKey, totalFor, goalFor, ReminderClock, validateSettings, inWindow } = require('./domain');
 let mainWindow, reminderWindow, tray, store, clock, watcher, quitting = false, displayMonitor = 'starting';
+let watcherRetry;
 const smoke = process.argv.includes('--smoke-test');
 if (smoke) app.setPath('userData', path.join(app.getPath('temp'), 'water-reminder-smoke'));
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -26,40 +27,77 @@ function snapshot() {
 }
 function publish() { for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('state-changed', snapshot()); }
 function closeReminder() { if (reminderWindow && !reminderWindow.isDestroyed()) reminderWindow.close(); }
+function logReminder(event, details = {}) {
+  // 仅保留调度与窗口状态，帮助定位漏提醒，不记录饮水明细。
+  try {
+    const file = path.join(app.getPath('userData'), 'reminder.log');
+    if (fs.existsSync(file) && fs.statSync(file).size > 512 * 1024) fs.renameSync(file, `${file}.previous`);
+    fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), event, ...details })}\n`);
+  } catch { /* 日志故障不影响提醒。 */ }
+}
 function remind(preview = false, placement = store.data.settings.placement) {
   if (reminderWindow && !reminderWindow.isDestroyed()) { if (!preview) return; closeReminder(); }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
   const width = 390, height = 370;
   const x = placement === 'corner' ? area.x + area.width - width - 20 : area.x + Math.round((area.width - width) / 2);
   const y = placement === 'corner' ? area.y + area.height - height - 20 : area.y + Math.round((area.height - height) / 2);
-  const win = new BrowserWindow({ width, height, x, y, frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, show: false, backgroundColor: '#f6faf7', webPreferences: options() });
+  const win = new BrowserWindow({ width, height, x, y, frame: false, resizable: false, minimizable: false, alwaysOnTop: true, skipTaskbar: true, show: false, backgroundColor: '#f6faf7', webPreferences: options() });
   reminderWindow = win; secure(win);
-  win.loadFile(path.join(__dirname, 'ui/reminder.html'), { query: { preview: String(preview) } });
-  win.once('ready-to-show', () => win.showInactive());
-  const timeout = setTimeout(() => { if (!win.isDestroyed()) win.close(); }, 120000);
-  win.on('closed', () => { clearTimeout(timeout); if (reminderWindow === win) reminderWindow = null; });
+  const raise = () => {
+    if (win.isDestroyed() || !win.isVisible()) return;
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.moveTop();
+  };
+  win.once('ready-to-show', () => {
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.show(); raise(); win.focus();
+    logReminder('shown', { preview, placement, alwaysOnTop: win.isAlwaysOnTop() });
+  });
+  // 其他置顶窗口出现时重新提升层级；只在初次出现时主动获取焦点。
+  const keepOnTop = setInterval(raise, 1000);
+  win.on('closed', () => { clearInterval(keepOnTop); if (reminderWindow === win) reminderWindow = null; });
+  win.loadFile(path.join(__dirname, 'ui/reminder.html'), { query: { preview: String(preview) } }).catch(error => {
+    logReminder('load-failed', { message: error.message });
+    if (!win.isDestroyed()) win.close();
+    clock.reset(Date.now(), 1);
+  });
 }
-function block(reason, value) { clock.block(reason, value); if (value) closeReminder(); publish(); }
+function block(reason, value) {
+  if (!clock.block(reason, value)) return;
+  logReminder('power-state', { reason, value });
+  if (value) closeReminder(); publish();
+}
 function monitorDisplay() {
   const script = app.isPackaged ? path.join(process.resourcesPath, 'power-monitor.ps1') : path.join(__dirname, 'power-monitor.ps1');
-  watcher = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-ParentPid', String(process.pid)], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-ParentPid', String(process.pid)], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  watcher = child;
+  let failedOnce = false;
+  const startupTimeout = setTimeout(() => { child.kill(); failed(); }, 15000);
   let buffer = '';
-  watcher.stdout.on('data', chunk => {
+  child.stdout.on('data', chunk => {
     buffer += chunk.toString(); const lines = buffer.split(/\r?\n/); buffer = lines.pop();
     for (const line of lines) {
-      if (line === 'READY') { displayMonitor = 'ready'; publish(); }
+      if (line === 'READY') { clearTimeout(startupTimeout); displayMonitor = 'ready'; logReminder('display-monitor-ready'); publish(); }
       if (line === 'OFF') block('display', true);
       if (line === 'ON') block('display', false);
     }
   });
-  watcher.stderr.on('data', chunk => fs.appendFileSync(path.join(app.getPath('userData'), 'power-monitor.log'), chunk));
-  const failed = () => { displayMonitor = 'unavailable'; block('monitor-unavailable', true); };
-  watcher.on('error', failed); watcher.on('exit', () => { if (!quitting) failed(); });
+  child.stderr.on('data', chunk => logReminder('display-monitor-error', { message: chunk.toString() }));
+  const failed = () => {
+    clearTimeout(startupTimeout);
+    if (failedOnce || quitting) return;
+    failedOnce = true; displayMonitor = 'unavailable';
+    // 显示监听异常时保留锁屏与休眠保护，不能永久关闭所有提醒。
+    block('display', false); logReminder('display-monitor-retrying'); publish();
+    watcherRetry = setTimeout(monitorDisplay, 30000);
+  };
+  child.on('error', failed); child.on('exit', failed);
 }
 function loginOptions(enabled) { return { openAtLogin: enabled, path: process.execPath, args: ['--autostart'], name: 'QingYinWaterReminder' }; }
 async function start() {
   app.setAppUserModelId('com.qingyin.water');
   store = new Store(app.getPath('userData')); clock = new ReminderClock(store.data.settings);
+  logReminder('started', { version: app.getVersion(), due: clock.due });
   if (app.isPackaged) store.data.settings.autoStart = app.getLoginItemSettings(loginOptions(false)).openAtLogin;
   mainWindow = new BrowserWindow({ width: 1240, height: 860, minWidth: 980, minHeight: 720, show: false, title: '轻饮 · 喝水提醒', backgroundColor: '#f5f7f9', autoHideMenuBar: true, webPreferences: options() });
   secure(mainWindow); mainWindow.loadFile(path.join(__dirname, 'ui/index.html'));
@@ -109,9 +147,9 @@ async function start() {
   setInterval(() => {
     const locked = powerMonitor.getSystemIdleState(300) === 'locked';
     if (locked !== clock.blockers.has('lock')) block('lock', locked);
-    if (clock.tick(Date.now(), totalFor(store.data, dateKey()), goalFor(store.data, dateKey()))) remind();
+    if (clock.tick(Date.now(), totalFor(store.data, dateKey()), goalFor(store.data, dateKey()))) { logReminder('due'); remind(); }
     publish();
-  }, 10000).unref();
+  }, 1000).unref();
   if (smoke) {
     mainWindow.webContents.on('did-finish-load', async () => {
       try {
@@ -129,5 +167,5 @@ async function start() {
     });
   }
 }
-app.on('before-quit', () => { quitting = true; watcher?.kill(); });
+app.on('before-quit', () => { quitting = true; clearTimeout(watcherRetry); watcher?.kill(); });
 app.on('window-all-closed', () => {});

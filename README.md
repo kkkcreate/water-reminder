@@ -4,7 +4,7 @@
 
 ## 使用
 
-双击 `dist/QingYin-Setup-1.0.0.exe` 安装，或运行 `dist/win-unpacked/轻饮.exe` 试用。直接运行时需要保留整个 win-unpacked 文件夹。
+双击 `dist/QingYin-Setup-1.0.1.exe` 安装，或运行 `dist/win-unpacked/轻饮.exe` 试用。直接运行时需要保留整个 win-unpacked 文件夹。
 
 - **今日饮水**：150 / 250 / 500 ml 快捷记录、自定义饮水量、删除记录、每日目标与完成进度。
 - **饮水趋势**：最近 7 / 30 / 365 个自然日（含今天）的累计量、日均量、达标天数、达成率及明细。近一年图表按自然月汇总，首尾月份只包含所选日期范围。
@@ -18,12 +18,12 @@
 ## 提醒规则与电源状态
 
 - 每次记录今天的饮水或保存设置后，重新计算完整提醒间隔；补记过去日期不重置当前计时。
-- 屏幕中间和右下角均使用自定义无声窗口，在鼠标所在显示器的工作区展示，不抢占键盘焦点。两分钟未操作自动关闭。
+- 屏幕中间和右下角均使用自定义无声窗口，在鼠标所在显示器的工作区展示，到点主动显示并获取焦点，使用高层级置顶并持续提升显示顺序，直到用户手动处理，不再自动消失。Windows 安全桌面、锁屏和独占全屏应用不在可覆盖范围内。
 - 点击“喝了 250 ml”立即记账；“10 分钟后”推迟提醒；关闭提醒则等待下一个正常间隔。预览模式不会记账或更改提醒计时。
 - 锁屏、息屏、系统休眠期间暂停提醒并关闭已有弹窗。所有阻塞状态解除后重新等待完整间隔，不积累或补弹错过的提醒，不主动唤醒屏幕。
 - 普通时段、跨午夜时段均受支持；起止时间相同表示全天提醒。
 - 系统时间明显跳变或定时器长时间停顿后重新计时。跨天自动采用新日期，历史数据不清除。
-- Windows 显示监听使用隐藏的 Windows PowerShell 子进程注册 `GUID_SESSION_DISPLAY_STATUS`，不修改系统电源策略。监听失败时暂停自动提醒，并在界面提示；可查看数据目录中的 `power-monitor.log`。
+- Windows 显示监听使用隐藏的 Windows PowerShell 子进程注册 `GUID_SESSION_DISPLAY_STATUS`，不修改系统电源策略。监听失败时每 30 秒自动重连，定时提醒及锁屏、休眠保护继续生效，但重连成功前无法直接识别单独息屏。调度、窗口显示和监听异常写入数据目录中的 `reminder.log`，便于排查。
 
 实现依据：[Electron powerMonitor](https://www.electronjs.org/docs/latest/api/power-monitor/)、[Electron 开机启动 API](https://www.electronjs.org/docs/latest/api/app/#appsetloginitemsettingssettings-macos-windows)、[Windows 显示状态通知](https://learn.microsoft.com/en-us/windows/win32/power/power-setting-guids)。
 
