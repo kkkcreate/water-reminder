@@ -105,7 +105,7 @@ async function start() {
   mainWindow.on('close', e => { if (!quitting) { e.preventDefault(); mainWindow.hide(); } });
   const icon = nativeImage.createFromPath(path.join(__dirname, 'ui/icon.png'));
   tray = new Tray(icon); tray.setToolTip('轻饮 · 记得喝水');
-  tray.setContextMenu(Menu.buildFromTemplate([{ label: '打开轻饮', click: showMain }, { label: '记录 250 ml', click: () => { try { store.add(250); clock.reset(); closeReminder(); publish(); } catch (e) { dialog.showErrorBox('记录失败', e.message); } } }, { type: 'separator' }, { label: '退出轻饮', click: () => { quitting = true; app.quit(); } }]));
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: '打开轻饮', click: showMain }, ...[450, 500].map(amount => ({ label: `记录 ${amount} ml`, click: () => { try { store.add(amount); clock.reset(); closeReminder(); publish(); } catch (e) { dialog.showErrorBox('记录失败', e.message); } } })), { type: 'separator' }, { label: '退出轻饮', click: () => { quitting = true; app.quit(); } }]));
   tray.on('double-click', showMain);
   const handle = (channel, fn) => ipcMain.handle(channel, async (event, ...args) => {
     if (![mainWindow?.webContents, reminderWindow?.webContents].includes(event.sender)) throw new Error('请求来源无效');

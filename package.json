@@ -1,6 +1,6 @@
 {
   "name": "water-reminder",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "轻饮：安静的 Windows 喝水提醒与饮水统计",
   "main": "src/main.js",
   "scripts": {

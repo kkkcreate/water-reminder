@@ -6,5 +6,6 @@ window.water.getState().then(render).catch(e=>{document.getElementById('summary'
 window.water.subscribe(render);
 document.getElementById('close').onclick=()=>act(()=>preview?window.water.closePreview():window.water.dismiss(false));
 document.getElementById('later').onclick=()=>act(()=>preview?window.water.closePreview():window.water.dismiss(true));
-document.getElementById('drink').onclick=()=>act(()=>preview?window.water.closePreview():window.water.add(250));
+document.getElementById('drink').onclick=()=>act(()=>preview?window.water.closePreview():window.water.add(450));
+document.getElementById('drink500').onclick=()=>act(()=>preview?window.water.closePreview():window.water.add(500));
 if(preview){document.getElementById('foot').textContent='这是提醒预览 · 点击不会新增饮水记录';document.getElementById('foot').classList.add('preview');}
