@@ -1,0 +1,401 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod domain;
+mod platform;
+use domain::*;
+use std::{fs, sync::Mutex};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+};
+pub struct State {
+    store: Store,
+    clock: Clock,
+    display: String,
+}
+pub type Shared = Mutex<State>;
+fn snapshot(s: &State) -> serde_json::Value {
+    let mut v = serde_json::to_value(&s.store.data).unwrap();
+    let met = s.store.data.settings.stop_at_goal
+        && s.store.data.total(&today()) >= s.store.data.goal(&today()) as u64;
+    let blocked = !s.clock.blockers.is_empty();
+    v["runtime"] = serde_json::json!({"due":s.clock.due,"blocked":blocked,"active":s.store.data.settings.enabled&&!blocked&&!met&&s.store.data.settings.in_window(),"met":met,"displayMonitor":s.display,"packaged":true,"recovered":s.store.recovered,"smoke":std::env::args().any(|a|a=="--smoke-test")});
+    v
+}
+fn publish(app: &tauri::AppHandle) {
+    let s = app.state::<Shared>();
+    let v = snapshot(&s.lock().unwrap());
+    let _ = app.emit("state-changed", v);
+}
+fn close(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("reminder") {
+        let _ = w.destroy();
+    }
+}
+pub fn block(app: &tauri::AppHandle, reason: &str, value: bool) {
+    {
+        let s = app.state::<Shared>();
+        let mut s = s.lock().unwrap();
+        let minutes = s.store.data.settings.interval;
+        s.clock.block(reason, value, minutes);
+    }
+    if value {
+        close(app);
+    }
+    publish(app);
+}
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+fn remind(app: &tauri::AppHandle, preview: bool, placement: &str) -> Result<(), String> {
+    if app.get_webview_window("reminder").is_some() {
+        return Ok(());
+    }
+    let main = app.get_webview_window("main").ok_or("主窗口不可用")?;
+    let w = WebviewWindowBuilder::new(
+        app,
+        "reminder",
+        WebviewUrl::App(format!("reminder.html?preview={preview}").into()),
+    )
+    .title("轻饮提醒")
+    .inner_size(390., 370.)
+    .decorations(false)
+    .resizable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+    let monitor = main
+        .cursor_position()
+        .ok()
+        .and_then(|p| main.monitor_from_point(p.x, p.y).ok().flatten())
+        .or_else(|| main.primary_monitor().ok().flatten());
+    if let Some(m) = monitor {
+        let scale = m.scale_factor();
+        let size = &m.work_area().size;
+        let pos = &m.work_area().position;
+        let width = (390. * scale) as i32;
+        let height = (370. * scale) as i32;
+        let (x, y) = if placement == "corner" {
+            (
+                pos.x + size.width as i32 - width - 20,
+                pos.y + size.height as i32 - height - 20,
+            )
+        } else {
+            (
+                pos.x + (size.width as i32 - width) / 2,
+                pos.y + (size.height as i32 - height) / 2,
+            )
+        };
+        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    } else {
+        let _ = w.center();
+    }
+    w.show().map_err(|e| e.to_string())?;
+    platform::raise(&w);
+    let _ = w.set_focus();
+    Ok(())
+}
+#[tauri::command]
+fn get_state(state: tauri::State<Shared>) -> serde_json::Value {
+    snapshot(&state.lock().unwrap())
+}
+fn record(
+    app: &tauri::AppHandle,
+    amount: u32,
+    day: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let day = day.unwrap_or_else(today);
+    let current = day == today();
+    {
+        let state = app.state::<Shared>();
+        let mut s = state.lock().unwrap();
+        let mut d = s.store.data.clone();
+        d.add(amount, day)?;
+        s.store.commit(d)?;
+        if current {
+            let m = s.store.data.settings.interval;
+            s.clock.reset(m);
+        }
+    }
+    if current {
+        close(app);
+    }
+    publish(app);
+    Ok(get_state(app.state()))
+}
+#[tauri::command]
+fn add_water(
+    app: tauri::AppHandle,
+    amount: u32,
+    day: Option<String>,
+) -> Result<serde_json::Value, String> {
+    record(&app, amount, day)
+}
+#[tauri::command]
+fn remove_water(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, String> {
+    {
+        let state = app.state::<Shared>();
+        let mut s = state.lock().unwrap();
+        let mut d = s.store.data.clone();
+        if !d.records.iter().any(|r| r.id == id) {
+            return Err("记录不存在".into());
+        }
+        d.records.retain(|r| r.id != id);
+        s.store.commit(d)?;
+    }
+    publish(&app);
+    Ok(get_state(app.state()))
+}
+#[tauri::command]
+fn save_settings(app: tauri::AppHandle, value: Settings) -> Result<serde_json::Value, String> {
+    value.validate()?;
+    {
+        let state = app.state::<Shared>();
+        let mut s = state.lock().unwrap();
+        let old = s.store.data.settings.auto_start;
+        platform::autostart(value.auto_start)?;
+        let mut d = s.store.data.clone();
+        d.goals.insert(today(), value.goal);
+        d.settings = value.clone();
+        if let Err(e) = s.store.commit(d) {
+            let _ = platform::autostart(old);
+            return Err(e);
+        }
+        s.clock.reset(value.interval);
+    }
+    close(&app);
+    publish(&app);
+    Ok(get_state(app.state()))
+}
+#[tauri::command]
+async fn preview_reminder(app: tauri::AppHandle, placement: String) -> Result<(), String> {
+    if !["center", "corner"].contains(&placement.as_str()) {
+        return Err("位置无效".into());
+    }
+    close(&app);
+    remind(&app, true, &placement)
+}
+#[tauri::command]
+fn close_preview(app: tauri::AppHandle) {
+    close(&app);
+}
+#[tauri::command]
+fn dismiss_reminder(app: tauri::AppHandle, snooze: bool) {
+    {
+        let state = app.state::<Shared>();
+        let mut s = state.lock().unwrap();
+        let m = if snooze {
+            10
+        } else {
+            s.store.data.settings.interval
+        };
+        s.clock.reset(m);
+    }
+    close(&app);
+    publish(&app);
+}
+#[tauri::command]
+async fn export_data(app: tauri::AppHandle) -> Result<bool, String> {
+    let Some(file) = rfd::FileDialog::new()
+        .set_file_name(format!("轻饮备份-{}.json", today()))
+        .add_filter("JSON", &["json"])
+        .save_file()
+    else {
+        return Ok(false);
+    };
+    let state = app.state::<Shared>();
+    let s = state.lock().unwrap();
+    fs::write(
+        file,
+        serde_json::to_vec_pretty(&s.store.data).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+#[tauri::command]
+async fn import_data(app: tauri::AppHandle) -> Result<bool, String> {
+    let Some(file) = rfd::FileDialog::new()
+        .add_filter("JSON", &["json"])
+        .pick_file()
+    else {
+        return Ok(false);
+    };
+    let mut data: Data = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    data.validate()?;
+    let result = rfd::MessageDialog::new()
+        .set_title("恢复备份")
+        .set_description("将替换当前数据，替换前会保留独立备份。是否继续？")
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    if result != rfd::MessageDialogResult::Yes {
+        return Ok(false);
+    }
+    {
+        let state = app.state::<Shared>();
+        let mut s = state.lock().unwrap();
+        data.settings.auto_start = s.store.data.settings.auto_start;
+        fs::copy(
+            &s.store.file,
+            s.store
+                .file
+                .with_extension(format!("json.before-import-{}", now())),
+        )
+        .map_err(|e| e.to_string())?;
+        let m = data.settings.interval;
+        s.store.commit(data)?;
+        s.clock.reset(m);
+    }
+    close(&app);
+    publish(&app);
+    Ok(true)
+}
+#[tauri::command]
+fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
+    if !std::env::args().any(|a| a == "--smoke-test") {
+        return;
+    }
+    let _ = fs::write(
+        std::env::temp_dir().join("qingyin-rust-smoke/ui-result.json"),
+        serde_json::json!({"ok":ok,"message":message}).to_string(),
+    );
+    app.exit(if ok { 0 } else { 1 });
+}
+fn main() {
+    let smoke = std::env::args().any(|a| a == "--smoke-test");
+    let dir = if smoke {
+        std::env::temp_dir().join("qingyin-rust-smoke")
+    } else {
+        std::path::PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA"))
+            .join("water-reminder")
+    };
+    let store = match Store::load(dir) {
+        Ok(s) => s,
+        Err(e) => {
+            rfd::MessageDialog::new()
+                .set_title("轻饮无法启动")
+                .set_description(e)
+                .show();
+            return;
+        }
+    };
+    let clock = Clock::new(&store.data.settings);
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main(app)
+        }))
+        .manage(Mutex::new(State {
+            store,
+            clock,
+            display: "starting".into(),
+        }))
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            add_water,
+            remove_water,
+            save_settings,
+            preview_reminder,
+            dismiss_reminder,
+            close_preview,
+            export_data,
+            import_data,
+            smoke_result
+        ])
+        .setup(move |app| {
+            let show = MenuItem::with_id(app, "show", "打开轻饮", true, None::<&str>)?;
+            let a = MenuItem::with_id(app, "450", "记录 450 ml", true, None::<&str>)?;
+            let b = MenuItem::with_id(app, "500", "记录 500 ml", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出轻饮", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &a, &b, &quit])?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("轻饮 · 记得喝水")
+                .menu(&menu)
+                .on_menu_event(|app, e| match e.id.as_ref() {
+                    "show" => show_main(app),
+                    "quit" => app.exit(0),
+                    "450" | "500" => {
+                        if let Err(e) = record(app, e.id.as_ref().parse().unwrap(), None) {
+                            rfd::MessageDialog::new()
+                                .set_title("记录失败")
+                                .set_description(e)
+                                .show();
+                        }
+                    }
+                    _ => (),
+                })
+                .on_tray_icon_event(|tray, e| {
+                    if matches!(e, TrayIconEvent::DoubleClick { .. }) {
+                        show_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            let handle = app.handle().clone();
+            {
+                let state = app.state::<Shared>();
+                let mut s = state.lock().unwrap();
+                s.store.data.settings.auto_start = platform::is_autostart();
+                if s.store.data.settings.auto_start && !smoke {
+                    platform::autostart(true)?;
+                }
+            }
+            platform::monitor(handle.clone());
+            if !std::env::args().any(|a| a == "--autostart") {
+                show_main(&handle);
+            }
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let fire = {
+                    let state = handle.state::<Shared>();
+                    let mut s = state.lock().unwrap();
+                    let settings = s.store.data.settings.clone();
+                    let met = s.store.data.total(&today()) >= s.store.data.goal(&today()) as u64;
+                    if s.clock.tick(now(), &settings, met) {
+                        Some(settings.placement)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(p) = fire {
+                    if let Err(error) = remind(&handle, false, &p) {
+                        let state = handle.state::<Shared>();
+                        let mut s = state.lock().unwrap();
+                        s.clock.reset(1);
+                        let _ = fs::write(s.store.file.with_extension("reminder-error.log"), error);
+                    }
+                }
+                if let Some(w) = handle.get_webview_window("reminder") {
+                    platform::raise(&w);
+                }
+                publish(&handle);
+            });
+            if smoke {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    let _ = fs::write(
+                        std::env::temp_dir().join("qingyin-rust-smoke/ui-result.json"),
+                        r#"{"ok":false,"message":"界面测试超时"}"#,
+                    );
+                    h.exit(1);
+                });
+            }
+            Ok(())
+        })
+        .on_window_event(|win, e| {
+            if win.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    api.prevent_close();
+                    let _ = win.hide();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("轻饮运行失败");
+}

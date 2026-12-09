@@ -3,3 +3,6 @@ dist/
 dist-*/
 artifacts/
 *.log
+
+src-tauri/target/
+src-tauri/gen/
