@@ -1,4 +1,4 @@
-use crate::{domain::Data, platform, publish, snapshot, Shared};
+use crate::{domain::Data, platform, publish, session_store, snapshot, Shared, State};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -7,6 +7,7 @@ use tauri::Manager;
 pub struct Session {
     pub base: String,
     pub user: Value,
+    pub remembered: bool,
     token: String,
     client: Client,
 }
@@ -22,15 +23,27 @@ impl Session {
         Ok(Self {
             base,
             user: Value::Null,
+            remembered: false,
             token: String::new(),
             client,
         })
     }
     pub fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        self.request_checked(method, path, body)
+            .map_err(|e| e.message())
+    }
+    fn request_checked(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, RequestError> {
         let mut r = self
             .client
             .request(
-                method.parse().map_err(|_| "请求方法无效")?,
+                method
+                    .parse()
+                    .map_err(|_| RequestError::Other("请求方法无效".into()))?,
                 format!("{}{path}", self.base),
             )
             .header("X-Qingyin-Request", "1");
@@ -40,20 +53,31 @@ impl Session {
         if let Some(v) = body {
             r = r.json(v);
         }
-        let res = r
-            .send()
-            .map_err(|_| "服务器连接失败，操作结果可能尚未确认，请刷新核对后重试")?;
+        let res = r.send().map_err(|_| {
+            RequestError::Other("服务器连接失败，操作结果可能尚未确认，请刷新核对后重试".into())
+        })?;
         let status = res.status();
-        let v: Value = res.json().map_err(|_| "服务器返回无效，请刷新核对后重试")?;
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(RequestError::Unauthorized);
+        }
+        let v: Value = res
+            .json()
+            .map_err(|_| RequestError::Other("服务器返回无效，请刷新核对后重试".into()))?;
         if !status.is_success() {
-            return Err(v["error"].as_str().unwrap_or("服务器请求失败").to_string());
+            return Err(RequestError::Other(
+                v["error"].as_str().unwrap_or("服务器请求失败").to_string(),
+            ));
         }
         Ok(v)
     }
     pub fn load(&self) -> Result<Data, String> {
-        let mut d: Data = serde_json::from_value(self.request("GET", "/api/state", None)?)
-            .map_err(|e| e.to_string())?;
-        d.validate()?;
+        self.load_checked().map_err(|e| e.message())
+    }
+    fn load_checked(&self) -> Result<Data, RequestError> {
+        let mut d: Data =
+            serde_json::from_value(self.request_checked("GET", "/api/state", None)?)
+                .map_err(|_| RequestError::Other("云端记录格式无效，请稍后重试".into()))?;
+        d.validate().map_err(RequestError::Other)?;
         d.settings.auto_start = platform::is_autostart();
         Ok(d)
     }
@@ -68,6 +92,93 @@ impl Session {
     }
 }
 
+enum RequestError {
+    Unauthorized,
+    Other(String),
+}
+impl RequestError {
+    fn message(self) -> String {
+        match self {
+            Self::Unauthorized => "登录已失效或邮箱密码不正确，请重新登录".into(),
+            Self::Other(message) => message,
+        }
+    }
+}
+
+fn restore_session(
+    file: &std::path::Path,
+    base: &str,
+) -> Result<Option<(Session, Data)>, (String, bool)> {
+    let saved = match session_store::load(file) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            session_store::clear(file).map_err(|e| (e, false))?;
+            return Err((error, false));
+        }
+    };
+    if saved.server != base
+        || saved.expires_at <= chrono::Utc::now().timestamp()
+        || saved.token.len() != 64
+    {
+        session_store::clear(file).map_err(|e| (e, false))?;
+        return Err(("免登录已到期或服务器配置已更改，请重新登录".into(), false));
+    }
+    let mut session = Session::new(base).map_err(|e| (e, false))?;
+    session.token = saved.token;
+    session.remembered = true;
+    // 只向原服务器发送保存的令牌，并重新验证身份及读取数据。
+    let loaded = session
+        .request_checked("GET", "/api/me", None)
+        .and_then(|user| {
+            session.user = user;
+            session.load_checked()
+        });
+    match loaded {
+        Ok(data) => Ok(Some((session, data))),
+        Err(RequestError::Unauthorized) => {
+            session_store::clear(file).map_err(|e| (e, false))?;
+            Err(("登录已失效，请重新登录".into(), false))
+        }
+        Err(RequestError::Other(_)) => Err((
+            "暂时无法恢复云端登录，免登录凭据已保留。当前为本地模式，可稍后重新连接。".into(),
+            true,
+        )),
+    }
+}
+
+pub fn restore_once(s: &mut State) {
+    if s.restore_checked || s.session.is_some() {
+        return;
+    }
+    s.restore_checked = true;
+    let file = s.store.file.with_file_name("session.bin");
+    if !file.exists() {
+        return;
+    }
+    let result = crate::config::server_url(&s.store.file.with_file_name("client-config.json"))
+        .map_err(|e| (e, false))
+        .and_then(|base| restore_session(&file, &base));
+    match result {
+        Ok(Some((session, data))) => {
+            s.local_data = Some(s.store.data.clone());
+            s.store.data = data;
+            s.session = Some(session);
+            s.auth_notice.clear();
+            s.auth_retry = false;
+            s.clock.reset(s.store.data.settings.interval);
+        }
+        Ok(None) => {
+            s.auth_notice.clear();
+            s.auth_retry = false;
+        }
+        Err((message, retry)) => {
+            s.auth_notice = message;
+            s.auth_retry = retry;
+        }
+    }
+}
+
 pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Value, String> {
     let shared = app.state::<Shared>();
     let mut s = shared.lock().unwrap();
@@ -79,15 +190,56 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             let base =
                 crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
             let mut session = Session::new(&base)?;
-            let credentials = json!({"email":value["email"],"password":value["password"],"nickname":value["nickname"].as_str().unwrap_or(""),"code":value["code"].as_str().unwrap_or("")});
+            let remember = action == "login" && value["rememberMe"].as_bool().unwrap_or(false);
+            if remember
+                && session.request("GET", "/api/health", None)?["rememberLoginDays"].as_u64()
+                    != Some(30)
+            {
+                return Err("请先更新服务器以支持 30 天免登录，或取消勾选后登录".into());
+            }
+            let mut credentials = json!({"email":value["email"],"password":value["password"],"nickname":value["nickname"].as_str().unwrap_or(""),"code":value["code"].as_str().unwrap_or("")});
+            if remember {
+                credentials["rememberMe"] = json!(true);
+            }
             let auth =
                 session.request("POST", &format!("/api/auth/{action}"), Some(&credentials))?;
             session.token = auth["token"].as_str().ok_or("会话无效")?.to_string();
             session.user = auth["user"].clone();
             let data = session.load()?;
+            let file = s.store.file.with_file_name("session.bin");
+            let saved = if remember {
+                (|| {
+                    if auth["remembered"].as_bool() != Some(true) {
+                        return Err("服务器尚不支持 30 天免登录，请先更新服务端".into());
+                    }
+                    let expiry = chrono::DateTime::parse_from_rfc3339(
+                        auth["expiresAt"].as_str().ok_or("登录有效期缺失")?,
+                    )
+                    .map_err(|_| "登录有效期无效")?
+                    .timestamp();
+                    session_store::save(
+                        &file,
+                        &session_store::SavedSession {
+                            server: session.base.clone(),
+                            token: session.token.clone(),
+                            expires_at: expiry,
+                        },
+                    )
+                })()
+            } else {
+                session_store::clear(&file)
+            };
+            if let Err(error) = saved {
+                let _ = session.request("POST", "/api/auth/logout", Some(&json!({})));
+                return Err(error);
+            }
+            session.remembered = remember;
             s.local_data = Some(s.store.data.clone());
             s.store.data = data;
             s.session = Some(session);
+            s.restore_checked = true;
+            s.auth_notice.clear();
+            s.auth_retry = false;
             let m = s.store.data.settings.interval;
             s.clock.reset(m);
             snapshot(&s)
@@ -110,7 +262,11 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             session.request("POST", path, Some(&body))?
         }
         "logout" => {
-            // 网络不可用时也允许回到本地，远端会话最多七天后失效。
+            session_store::clear(&s.store.file.with_file_name("session.bin"))?;
+            s.restore_checked = true;
+            s.auth_notice.clear();
+            s.auth_retry = false;
+            // 网络不可用时也清除本机凭据，远端会话按服务端有效期失效。
             if let Some(session) = &s.session {
                 let _ = session.request("POST", "/api/auth/logout", Some(&json!({})));
             }
@@ -125,7 +281,28 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
         }
         "refresh" => {
             if let Some(session) = &s.session {
-                s.store.data = session.load()?;
+                match session.load_checked() {
+                    Ok(data) => s.store.data = data,
+                    Err(RequestError::Unauthorized) => {
+                        session_store::clear(&s.store.file.with_file_name("session.bin"))?;
+                        if let Some(local) = s.local_data.take() {
+                            s.store.data = local;
+                        }
+                        s.session = None;
+                        s.auth_notice = "登录已失效，请重新登录".into();
+                        s.auth_retry = false;
+                        let interval = s.store.data.settings.interval;
+                        s.clock.reset(interval);
+                    }
+                    Err(error) => return Err(error.message()),
+                }
+            }
+            snapshot(&s)
+        }
+        "restore" => {
+            if s.session.is_none() {
+                s.restore_checked = false;
+                restore_once(&mut s);
             }
             snapshot(&s)
         }
@@ -156,7 +333,10 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
         _ => return Err("未知账户操作".into()),
     };
     drop(s);
-    if matches!(action, "login" | "register" | "logout" | "migrate_local") {
+    if matches!(
+        action,
+        "login" | "register" | "logout" | "migrate_local" | "restore"
+    ) {
         crate::close(app);
     }
     publish(app);
@@ -185,6 +365,12 @@ mod tests {
     use std::net::TcpListener;
 
     fn server(responses: Vec<(u16, Value)>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+        server_with_token(responses, None)
+    }
+    fn server_with_token(
+        responses: Vec<(u16, Value)>,
+        expected_token: Option<String>,
+    ) -> (String, std::thread::JoinHandle<Vec<Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let thread = std::thread::spawn(move || {
@@ -201,6 +387,11 @@ mod tests {
                     buf.push(byte[0]);
                 }
                 let header = String::from_utf8(buf).unwrap();
+                if let Some(token) = &expected_token {
+                    assert!(header
+                        .to_lowercase()
+                        .contains(&format!("authorization: bearer {token}")));
+                }
                 let len = header
                     .lines()
                     .find_map(|line| {
@@ -247,6 +438,9 @@ mod tests {
             display: "test".into(),
             session: Some(session),
             local_data: Some(local),
+            restore_checked: true,
+            auth_notice: String::new(),
+            auth_retry: false,
         };
         let mut draft = cloud.clone();
         draft.revision = 0;
@@ -268,5 +462,124 @@ mod tests {
         assert!(Session::new("https://example.com/api").is_err());
         assert!(Session::new("https://user:password@example.com").is_err());
         assert!(Session::new("https://example.com?token=secret").is_err());
+    }
+
+    #[test]
+    fn saved_session_restores_after_restart_without_touching_local_records() {
+        let dir = std::env::temp_dir().join(format!("qingyin-restore-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load(dir.clone()).unwrap();
+        let mut local = store.data.clone();
+        local.add(450, today()).unwrap();
+        store.commit(local).unwrap();
+        let mut remote = Data::fresh();
+        remote.add(500, today()).unwrap();
+        let token = "a".repeat(64);
+        let (base, thread) = server_with_token(
+            vec![
+                (
+                    200,
+                    json!({"id":1,"nickname":"测试","email":"test@example.test"}),
+                ),
+                (200, serde_json::to_value(remote).unwrap()),
+            ],
+            Some(token.clone()),
+        );
+        std::fs::write(
+            dir.join("client-config.json"),
+            json!({"serverUrl":base}).to_string(),
+        )
+        .unwrap();
+        session_store::save(
+            &dir.join("session.bin"),
+            &session_store::SavedSession {
+                server: base.clone(),
+                token,
+                expires_at: chrono::Utc::now().timestamp() + 30 * 86400,
+            },
+        )
+        .unwrap();
+        // 新状态从磁盘加载，模拟退出进程后重新启动。
+        let store = Store::load(dir.clone()).unwrap();
+        let clock = Clock::new(&store.data.settings);
+        let mut state = State {
+            store,
+            clock,
+            display: "test".into(),
+            session: None,
+            local_data: None,
+            restore_checked: false,
+            auth_notice: String::new(),
+            auth_retry: false,
+        };
+        restore_once(&mut state);
+        assert!(state.session.as_ref().unwrap().remembered);
+        assert_eq!(state.store.data.total(&today()), 500);
+        assert_eq!(state.local_data.as_ref().unwrap().total(&today()), 450);
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 450);
+        restore_once(&mut state);
+        thread.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn transient_failure_keeps_session_but_revocation_clears_it() {
+        let dir = std::env::temp_dir().join(format!("qingyin-retry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.bin");
+        let (base, thread) = server(vec![
+            (503, json!({"error":"服务暂不可用"})),
+            (401, json!({"error":"登录已失效"})),
+        ]);
+        session_store::save(
+            &file,
+            &session_store::SavedSession {
+                server: base.clone(),
+                token: "b".repeat(64),
+                expires_at: chrono::Utc::now().timestamp() + 86400,
+            },
+        )
+        .unwrap();
+        assert!(matches!(restore_session(&file, &base), Err((_, true))));
+        assert!(file.exists());
+        assert!(matches!(restore_session(&file, &base), Err((_, false))));
+        assert!(!file.exists());
+        thread.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn expired_changed_server_and_corrupt_credentials_require_login() {
+        let dir = std::env::temp_dir().join(format!("qingyin-expiry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("session.bin");
+        for (saved_base, expiry) in [
+            (
+                "https://old.example.test",
+                chrono::Utc::now().timestamp() + 86400,
+            ),
+            ("https://new.example.test", 0),
+        ] {
+            session_store::save(
+                &file,
+                &session_store::SavedSession {
+                    server: saved_base.into(),
+                    token: "c".repeat(64),
+                    expires_at: expiry,
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                restore_session(&file, "https://new.example.test"),
+                Err((_, false))
+            ));
+            assert!(!file.exists());
+        }
+        std::fs::write(&file, b"invalid").unwrap();
+        assert!(matches!(
+            restore_session(&file, "https://new.example.test"),
+            Err((_, false))
+        ));
+        assert!(!file.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

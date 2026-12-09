@@ -3,6 +3,7 @@ mod cloud;
 mod config;
 mod domain;
 mod platform;
+mod session_store;
 use domain::*;
 use std::{fs, sync::Mutex};
 use tauri::{
@@ -16,6 +17,9 @@ pub struct State {
     display: String,
     session: Option<cloud::Session>,
     local_data: Option<Data>,
+    restore_checked: bool,
+    auth_notice: String,
+    auth_retry: bool,
 }
 impl State {
     fn commit(&mut self, d: Data) -> Result<(), String> {
@@ -46,10 +50,12 @@ fn snapshot(s: &State) -> serde_json::Value {
     v["account"] = s
         .session
         .as_ref()
-        .map(|c| serde_json::json!({"server":c.base,"user":c.user}))
+        .map(|c| serde_json::json!({"server":c.base,"user":c.user,"remembered":c.remembered}))
         .unwrap_or(serde_json::Value::Null);
     v["localRecords"] =
         serde_json::json!(s.local_data.as_ref().unwrap_or(&s.store.data).records.len());
+    v["runtime"]["authNotice"] = serde_json::json!(s.auth_notice);
+    v["runtime"]["authRetry"] = serde_json::json!(s.auth_retry);
     v
 }
 fn publish(app: &tauri::AppHandle) {
@@ -144,6 +150,7 @@ fn record(
     {
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
+        cloud::restore_once(&mut s);
         let mut d = s.store.data.clone();
         d.add(amount, day)?;
         s.commit(d)?;
@@ -343,9 +350,14 @@ async fn import_data(app: tauri::AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 async fn get_state(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || get_snapshot(app.state()))
-        .await
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let shared = app.state::<Shared>();
+        let mut s = shared.lock().unwrap();
+        cloud::restore_once(&mut s);
+        snapshot(&s)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
@@ -381,6 +393,9 @@ fn main() {
             display: "starting".into(),
             session: None,
             local_data: None,
+            restore_checked: false,
+            auth_notice: String::new(),
+            auth_retry: false,
         }))
         .invoke_handler(tauri::generate_handler![
             get_state,
