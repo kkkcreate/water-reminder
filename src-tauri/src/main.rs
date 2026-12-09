@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod cloud;
+mod config;
 mod domain;
 mod platform;
 use domain::*;

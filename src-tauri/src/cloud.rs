@@ -12,17 +12,7 @@ pub struct Session {
 }
 impl Session {
     fn new(base: &str) -> Result<Self, String> {
-        let url = reqwest::Url::parse(base.trim()).map_err(|_| "服务器地址无效")?;
-        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if (url.scheme() != "https" && !(local && url.scheme() == "http"))
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-        {
-            return Err("请输入 HTTPS 服务器根地址；本机开发允许 HTTP localhost".into());
-        }
+        let base = crate::config::normalize_server_url(base)?;
         let client = Client::builder()
             .timeout(Duration::from_secs(25))
             .connect_timeout(Duration::from_secs(8))
@@ -30,7 +20,7 @@ impl Session {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Self {
-            base: url.as_str().trim_end_matches('/').to_string(),
+            base,
             user: Value::Null,
             token: String::new(),
             client,
@@ -86,7 +76,9 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             if s.session.is_some() {
                 return Err("请先退出当前账户".into());
             }
-            let mut session = Session::new(value["server"].as_str().unwrap_or(""))?;
+            let base =
+                crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
+            let mut session = Session::new(&base)?;
             let credentials = json!({"email":value["email"],"password":value["password"],"nickname":value["nickname"].as_str().unwrap_or(""),"code":value["code"].as_str().unwrap_or("")});
             let auth =
                 session.request("POST", &format!("/api/auth/{action}"), Some(&credentials))?;
@@ -101,7 +93,9 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             snapshot(&s)
         }
         "send_code" | "reset_password" => {
-            let session = Session::new(value["server"].as_str().unwrap_or(""))?;
+            let base =
+                crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
+            let session = Session::new(&base)?;
             let (path, body) = if action == "send_code" {
                 (
                     "/api/auth/email-code",
