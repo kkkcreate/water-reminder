@@ -4,7 +4,7 @@
   "version": "2.0.0",
   "identifier": "com.qingyin.water",
   "build": {
-    "frontendDist": "../src/ui"
+    "frontendDist": "../src"
   },
   "app": {
     "withGlobalTauri": true,
@@ -29,8 +29,8 @@
       "msi"
     ],
     "icon": [
-      "../src/ui/icon.ico",
-      "../src/ui/icon.png"
+      "icons/icon.ico",
+      "icons/icon.png"
     ],
     "windows": {
       "webviewInstallMode": {

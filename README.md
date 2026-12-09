@@ -6,11 +6,9 @@
 
 同一台 Windows x64 机器上构建：Electron 1.0.2 安装包 121,296,380 字节（115.68 MiB），Rust 2.0.0 MSI 1,769,472 字节（1.69 MiB），缩小 98.54%；独立程序 3,534,848 字节（3.37 MiB）。该比较不包含系统共享的 WebView2 运行时；若系统缺少运行时，安装时还需额外下载。
 
-本次采用 MSI，因为构建环境的安全软件拦截了 NSIS 辅助打包插件。无需关闭安全软件。
-
 ## 安装与升级
 
-支持 Windows 10 / 11 x64。安装包位于 `src-tauri/target/release/bundle/msi/`，独立程序为 `src-tauri/target/release/qingyin.exe`。独立程序已内嵌界面，无需携带源码，但系统必须安装 WebView2。安装包在检测到缺少 WebView2 时会联网下载，未包含完整浏览器运行时。
+支持 Windows 10 / 11 x64。执行 `npm run build` 后，安装包和独立程序统一输出到 `dist/`。其中 `qingyin.exe` 已内嵌界面，可直接运行，无需携带源码，但系统必须安装 WebView2。安装包在检测到缺少 WebView2 时会联网下载，未包含完整浏览器运行时。
 
 从 Electron 版升级前，请在旧版托盘菜单选择“退出轻饮”，避免两个版本同时记录或提醒。Rust 版直接使用 `%APPDATA%/water-reminder/water-data.json`，兼容旧版 JSON 记录、历史目标、设置和导出备份，无需手动迁移。首次升级建议先导出备份。原开机启动已启用时，正常启动新版会将启动项指向新版程序；使用免安装版后不要随意移动程序。
 
@@ -39,6 +37,35 @@ Rust 直接注册 `GUID_SESSION_DISPLAY_STATUS`、会话锁定及系统电源通
 
 数据只保存在本机，不需要账户，也不上传记录。测试运行使用独立的临时目录，不接触真实饮水数据。
 
+## 目录结构
+
+```text
+water-reminder/
+├── src/                      # 前端页面与静态资源
+│   ├── index.html            # 主窗口
+│   ├── reminder.html         # 提醒窗口
+│   ├── js/                   # 页面逻辑与 Rust 调用桥接
+│   └── styles/               # 样式
+├── src-tauri/                # Tauri / Rust 工程
+│   ├── src/                  # 主程序、数据与计时、Windows 接口
+│   ├── icons/                # 应用图标
+│   ├── capabilities/         # 窗口权限配置
+│   ├── Cargo.toml
+│   ├── Cargo.lock
+│   ├── build.rs
+│   └── tauri.conf.json
+├── scripts/                  # 发布文件归集与界面检查入口
+├── dist/                     # 当前发布文件，构建生成，不提交 Git
+├── package.json
+├── package-lock.json
+├── .editorconfig
+├── .gitattributes
+├── .gitignore
+└── README.md
+```
+
+Rust 单元测试随模块放在 `src-tauri/src/` 的 `#[cfg(test)]` 中。`node_modules/`、`src-tauri/target/` 和 `src-tauri/gen/` 是依赖、编译缓存及生成文件，按需生成并由 Git 忽略。清理后可通过 `npm ci` 和构建命令重新生成。
+
 ## 开发与构建
 
 需要 Rust stable（MSVC）、Visual Studio C++ Build Tools、Windows SDK、Node.js 和 WebView2。
@@ -48,7 +75,7 @@ npm ci
 npm start
 npm test
 npm run build
-.\src-tauri\target\release\qingyin.exe --smoke-test
+npm run test:smoke
 ```
 
 若当前终端尚未识别 Cargo，将 `%USERPROFILE%/.cargo/bin` 加入 PATH，或重新打开终端。

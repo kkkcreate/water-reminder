@@ -5,9 +5,10 @@
   "scripts": {
     "start": "tauri dev",
     "build": "tauri build",
-    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "postbuild": "node scripts/package.mjs",
+    "test:smoke": "node scripts/smoke.mjs"
   },
-  "keywords": [],
   "author": "QingYin",
   "license": "MIT",
   "devDependencies": {

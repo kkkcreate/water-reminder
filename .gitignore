@@ -1,8 +1,7 @@
-node_modules/
-dist/
-dist-*/
-artifacts/
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/
 *.log
-
-src-tauri/target/
-src-tauri/gen/
+.DS_Store
+Thumbs.db
