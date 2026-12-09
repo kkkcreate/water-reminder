@@ -1,6 +1,6 @@
 # 轻饮 · Windows 客户端与网页界面
 
-轻饮 3.0 使用 **Rust + Tauri 2** 提供 Windows 客户端，使用 **Go + MySQL** 提供多用户服务。保留原来的本地模式，并新增邮箱验证码注册、邮箱找回密码、云端同步与全用户排行榜。
+轻饮 3.1 使用 **Rust + Tauri 2** 提供 Windows 客户端，使用 **Go + MySQL** 提供多用户服务。保留原来的本地模式，并新增邮箱验证码注册、邮箱找回密码、云端同步与全用户排行榜。
 
 - 独立后端仓库：[water-reminder-server](https://github.com/kkkcreate/water-reminder-server)。包含 Go API、网页资源、MySQL 表结构、Docker Compose 和 HTTPS 部署说明。
 - 多用户版本分支：`feature/cloud-multiuser`。
@@ -18,13 +18,13 @@
 
 ## 安装与使用
 
-支持 Windows 10 / 11 x64，依赖系统 WebView2。运行 `dist/qingyin-3.1.0.exe` 或安装 `dist/轻饮_3.1.0_x64_zh-CN.msi`。程序不包含系统共享的 WebView2 运行时；安装器在缺少 WebView2 时联网下载。
+支持 Windows 10 / 11 x64，依赖系统 WebView2。运行 `dist/qingyin-3.1.1.exe` 或安装 `dist/轻饮_3.1.1_x64_zh-CN.msi`。程序不包含系统共享的 WebView2 运行时；安装器在缺少 WebView2 时联网下载。
 
 请先从旧客户端托盘菜单退出，再正常运行新版，避免两个版本同时提醒、写入同一份本地数据。本次构建使用带版本号的独立程序，保留原来的 `dist/qingyin.exe`。如果开启开机启动，新版正常启动会将启动项更新到新版路径，之后不要随意移动免安装程序。
 
 不登录也能继续使用本地版全部功能。本地数据仍在 `%APPDATA%/water-reminder/water-data.json`，兼容原 Electron/Rust version 1 数据。升级前可先导出备份。
 
-在「账户与同步」使用邮箱注册或登录即可，服务器地址随安装包内置，当前为 `https://8.208.8.35`。登录、注册、发送验证码和找回密码统一使用该配置，不再读取旧版本浏览器缓存中的手填服务器地址。网页端直接访问相同地址，支持手机浏览器；系统置顶提醒、托盘、电源监听和开机启动需要 Windows 客户端。
+在「账户与同步」使用邮箱注册或登录即可，服务器地址随安装包内置，当前为 `https://qingyin.antfe.com`。登录、注册、发送验证码和找回密码统一使用该配置，不再读取旧版本浏览器缓存中的手填服务器地址。客户端遵循 Windows 系统代理设置，未设置代理时直接连接；网页端直接访问相同地址，支持手机浏览器；系统置顶提醒、托盘、电源监听和开机启动需要 Windows 客户端。
 
 ## 客户端服务器配置
 
@@ -32,7 +32,7 @@
 
 ```json
 {
-  "serverUrl": "https://8.208.8.35"
+  "serverUrl": "https://qingyin.antfe.com"
 }
 ```
 
@@ -70,6 +70,8 @@ npm run test:smoke
 ```
 
 若 Rust 未加入 PATH，先执行 `$env:PATH="$env:USERPROFILE\.cargo\bin;$env:PATH"`。构建输出在 `dist/`；`src-tauri/target/`、`src-tauri/gen/`、`node_modules/` 均忽略，不提交。
+
+需要验证真实服务器的 TLS 和系统代理时，运行 `cargo test --manifest-path src-tauri/Cargo.toml configured_server_connectivity -- --ignored`。该检查只访问内置地址的健康接口，不登录、不发邮件；普通测试默认跳过联网检查。本机开发和 SSH 转发地址直接连接，不经过系统代理。
 
 ```text
 src/                 共用 HTML、CSS、JavaScript 界面

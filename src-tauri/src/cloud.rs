@@ -14,12 +14,16 @@ pub struct Session {
 impl Session {
     fn new(base: &str) -> Result<Self, String> {
         let base = crate::config::normalize_server_url(base)?;
-        let client = Client::builder()
+        let mut builder = Client::builder()
             .timeout(Duration::from_secs(25))
             .connect_timeout(Duration::from_secs(8))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| e.to_string())?;
+            .redirect(reqwest::redirect::Policy::none());
+        // 本机开发和 SSH 转发直接连接，公网服务遵循系统代理设置。
+        let url = reqwest::Url::parse(&base).map_err(|_| "服务器地址无效")?;
+        if matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
+            builder = builder.no_proxy();
+        }
+        let client = builder.build().map_err(|e| e.to_string())?;
         Ok(Self {
             base,
             user: Value::Null,
@@ -462,6 +466,17 @@ mod tests {
         assert!(Session::new("https://example.com/api").is_err());
         assert!(Session::new("https://user:password@example.com").is_err());
         assert!(Session::new("https://example.com?token=secret").is_err());
+    }
+
+    #[test]
+    #[ignore = "需要访问打包配置中的公网服务器，手动验证系统代理和 TLS"]
+    fn configured_server_connectivity() {
+        let missing =
+            std::env::temp_dir().join(format!("qingyin-no-override-{}.json", uuid::Uuid::new_v4()));
+        let base = crate::config::server_url(&missing).unwrap();
+        let session = Session::new(&base).unwrap();
+        let result = session.request("GET", "/api/health", None).unwrap();
+        assert_eq!(result["ok"], true);
     }
 
     #[test]
