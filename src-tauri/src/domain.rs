@@ -88,6 +88,8 @@ pub struct Record {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Data {
     pub version: u32,
+    #[serde(default)]
+    pub revision: i64,
     pub settings: Settings,
     pub goals: BTreeMap<String, u32>,
     pub records: Vec<Record>,
@@ -96,6 +98,7 @@ impl Data {
     pub fn fresh() -> Self {
         Self {
             version: 1,
+            revision: 0,
             settings: Settings::default(),
             goals: BTreeMap::from([(today(), 2000)]),
             records: vec![],

@@ -1,74 +1,65 @@
-# 轻饮 · Rust Windows 喝水提醒
+# 轻饮 · Windows 客户端与网页界面
 
-轻饮 2.0 使用 **Rust + Tauri 2 + Windows WebView2**，替换 Electron、Node.js 和随应用分发的 Chromium。界面保留原来的 HTML/CSS/JavaScript；数据保存、定时提醒、系统托盘、开机启动及电源监听全部由 Rust 实现。
+轻饮 3.1 使用 **Rust + Tauri 2** 提供 Windows 客户端，使用 **Go + MySQL** 提供多用户服务。保留原来的本地模式，并新增邮箱验证码注册、邮箱找回密码、云端同步与全用户排行榜。
 
-## 体积实测
-
-同一台 Windows x64 机器上构建：Electron 1.0.2 安装包 121,296,380 字节（115.68 MiB），Rust 2.0.0 MSI 1,769,472 字节（1.69 MiB），缩小 98.54%；独立程序 3,534,848 字节（3.37 MiB）。该比较不包含系统共享的 WebView2 运行时；若系统缺少运行时，安装时还需额外下载。
-
-## 安装与升级
-
-支持 Windows 10 / 11 x64。执行 `npm run build` 后，安装包和独立程序统一输出到 `dist/`。其中 `qingyin.exe` 已内嵌界面，可直接运行，无需携带源码，但系统必须安装 WebView2。安装包在检测到缺少 WebView2 时会联网下载，未包含完整浏览器运行时。
-
-从 Electron 版升级前，请在旧版托盘菜单选择“退出轻饮”，避免两个版本同时记录或提醒。Rust 版直接使用 `%APPDATA%/water-reminder/water-data.json`，兼容旧版 JSON 记录、历史目标、设置和导出备份，无需手动迁移。首次升级建议先导出备份。原开机启动已启用时，正常启动新版会将启动项指向新版程序；使用免安装版后不要随意移动程序。
+- 独立后端仓库：[water-reminder-server](https://github.com/kkkcreate/water-reminder-server)。包含 Go API、网页资源、MySQL 表结构、Docker Compose 和 HTTPS 部署说明。
+- 多用户版本分支：`feature/cloud-multiuser`。
+- 本地版保留分支：[`local-only-v2.0.0`](https://github.com/kkkcreate/water-reminder/tree/local-only-v2.0.0)，保留升级前完整代码。
 
 ## 功能
 
-- 今日饮水：450 / 500 ml 快捷记录，自定义饮水量默认 450 ml，删除误记及补记过去日期。
-- 每日目标：按生效日期保存，调整当前目标不改写历史目标。
-- 趋势统计：最近 7 / 30 / 365 天，累计量、日均量、达标天数与明细；年度图按自然月汇总。
-- 日历：查看每日水量、目标和达标情况，点击日期补记。
-- 无声提醒：默认屏幕居中，可选右下角；主动显示、获取焦点并持续置顶，直到手动处理。支持 450 / 500 ml 记账及延后 10 分钟。
-- 托盘：关闭主窗口后继续提醒，托盘菜单提供记录、打开及退出。
-- 开机启动：登录 Windows 后静默进入托盘。
-- 备份：导出与恢复 JSON，写盘失败不更新内存记录，保留上一版本与恢复前备份。
+- 450 / 500 ml 快捷记录，自定义水量、补记与删除；每日目标按日期保留历史。
+- 近 7 / 30 / 365 天饮水量、日均量、达标天数和趋势；日历展示每天实际水量、目标和达标情况。
+- 默认无声居中置顶提醒，也可选择右下角。托盘快速记账、延后提醒、开机启动，息屏/锁屏/休眠暂停，恢复后重新计时，不补弹过期提醒。
+- 邮箱验证注册：验证邮箱验证码后创建账户并绑定邮箱；忘记密码可通过邮箱验证码重设，旧登录会话全部失效。
+- 云端账户：数据按用户隔离，桌面、网页共用；托盘及提醒窗口的快捷记录也保存到当前账户。
+- 排行榜：所有用户的今日、本周、本月、今年饮水总量，按北京时间自然周期统计，周一为一周开始；同量并列，每页 50 人。昵称与总量公开给已登录用户，邮箱不在排行榜展示。
+- 旧版迁移：一键迁移本机记录或导入原版 JSON 备份，按记录 ID 去重，原文件保留。
 
-默认每日目标 2000 ml、间隔 60 分钟、08:00–22:00 提醒、达标后暂停、开机启动关闭。目标和时段均可自行调整。
+## 安装与使用
 
-## 提醒与 Windows 电源状态
+支持 Windows 10 / 11 x64，依赖系统 WebView2。运行 `dist/qingyin-3.1.1.exe` 或安装 `dist/轻饮_3.1.1_x64_zh-CN.msi`。程序不包含系统共享的 WebView2 运行时；安装器在缺少 WebView2 时联网下载。
 
-Rust 直接注册 `GUID_SESSION_DISPLAY_STATUS`、会话锁定及系统电源通知，无需 PowerShell 子进程。息屏、锁屏和休眠期间暂停提醒，恢复后重新等待完整间隔。重复亮屏通知不重置计时。每秒检查到期时间，明显时间跳变或长暂停后重新计时，不补弹历史通知。
+请先从旧客户端托盘菜单退出，再正常运行新版，避免两个版本同时提醒、写入同一份本地数据。本次构建使用带版本号的独立程序，保留原来的 `dist/qingyin.exe`。如果开启开机启动，新版正常启动会将启动项更新到新版路径，之后不要随意移动免安装程序。
 
-提醒使用 Windows `HWND_TOPMOST` 持续置顶。Windows 锁屏、UAC 安全桌面及独占全屏游戏无法保证覆盖。右下角定位使用显示器工作区避开任务栏，多显示器和不同 DPI 仍建议在实际设备测试。
+不登录也能继续使用本地版全部功能。本地数据仍在 `%APPDATA%/water-reminder/water-data.json`，兼容原 Electron/Rust version 1 数据。升级前可先导出备份。
 
-## 数据安全
+在「账户与同步」使用邮箱注册或登录即可，服务器地址随安装包内置，当前为 `https://qingyin.antfe.com`。登录、注册、发送验证码和找回密码统一使用该配置，不再读取旧版本浏览器缓存中的手填服务器地址。客户端遵循 Windows 系统代理设置，未设置代理时直接连接；网页端直接访问相同地址，支持手机浏览器；系统置顶提醒、托盘、电源监听和开机启动需要 Windows 客户端。
 
-数据格式沿用版本 1。保存时先写临时文件并刷盘，再用 Windows `MoveFileExW` 的替换与写透选项更新数据文件。自动备份为 `water-data.json.bak`。主文件损坏时保留 `.damaged-时间戳` 并从有效备份恢复；备份也损坏则报错停止启动，不清空数据。恢复外部备份前另存 `.before-import-时间戳`。
+## 客户端服务器配置
 
-数据只保存在本机，不需要账户，也不上传记录。测试运行使用独立的临时目录，不接触真实饮水数据。
+发布者只需修改 `config/client.json`，然后执行 `npm run build`。Rust 编译时会把配置嵌入 EXE，MSI 使用同一份程序，用户安装后无需填写或另行放置配置文件：
 
-## 目录结构
-
-```text
-water-reminder/
-├── src/                      # 前端页面与静态资源
-│   ├── index.html            # 主窗口
-│   ├── reminder.html         # 提醒窗口
-│   ├── js/                   # 页面逻辑与 Rust 调用桥接
-│   └── styles/               # 样式
-├── src-tauri/                # Tauri / Rust 工程
-│   ├── src/                  # 主程序、数据与计时、Windows 接口
-│   ├── icons/                # 应用图标
-│   ├── capabilities/         # 窗口权限配置
-│   ├── Cargo.toml
-│   ├── Cargo.lock
-│   ├── build.rs
-│   └── tauri.conf.json
-├── scripts/                  # 发布文件归集与界面检查入口
-├── dist/                     # 当前发布文件，构建生成，不提交 Git
-├── package.json
-├── package-lock.json
-├── .editorconfig
-├── .gitattributes
-├── .gitignore
-└── README.md
+```json
+{
+  "serverUrl": "https://qingyin.antfe.com"
+}
 ```
 
-Rust 单元测试随模块放在 `src-tauri/src/` 的 `#[cfg(test)]` 中。`node_modules/`、`src-tauri/target/` 和 `src-tauri/gen/` 是依赖、编译缓存及生成文件，按需生成并由 Git 忽略。清理后可通过 `npm ci` 和构建命令重新生成。
+已安装的客户端也支持覆盖配置：在 `%APPDATA%\water-reminder\client-config.json` 中保存上述结构，修改 `serverUrl` 为新地址。该文件可用记事本创建，保存为 UTF-8；之后退出软件并重新打开、登录。配置优先级为 **本机覆盖文件 > 安装包内置配置**；删除覆盖文件后恢复安装包默认值。应用不会自动创建覆盖文件，避免旧值遮盖后续安装包中的更新。
 
-## 开发与构建
+服务器地址必须是 HTTPS 根地址，不带 `/api`、查询参数或用户名密码；开发调试允许 HTTP localhost/127.0.0.1。覆盖文件无效时账户操作会明确报错，不会悄悄向默认服务器发送登录信息。本地饮水记录仍可使用。已登录会话固定连接登录时的服务器，配置更改不会把会话令牌转发到另一台服务器；更换后需退出并重新登录。
 
-需要 Rust stable（MSVC）、Visual Studio C++ Build Tools、Windows SDK、Node.js 和 WebView2。
+本机覆盖只影响该 Windows 用户，不会自动下发给所有已安装用户。以后换 IP 时，可以发布带新配置的安装包，或分发本机覆盖配置。如果希望以后迁移服务器时所有客户端都无需改配置，建议使用固定 API 域名，迁移时更新 DNS。无论采用哪种方式，新服务器都需先迁移数据库和必要配置，修改客户端地址不会搬迁账号或数据。
+
+## 迁移与同步
+
+1. 保存旧数据的 JSON 导出副本。
+2. 注册并验证邮箱，登录目标账户。
+3. 在「账户与同步」点击「迁移本机记录」，确认记录数量与目标账户；跨电脑或网页端选择「导入 JSON 备份」。
+4. 核对日历和历史目标。重复导入同一备份会跳过相同记录，存在同 ID 不同内容时整次取消。
+
+登录不会自动上传或覆盖本地记录。登录按钮下方的「30 天免登录」默认勾选：服务端签发固定 30 天有效的会话，客户端用当前 Windows 用户的 DPAPI 加密后保存到 `%APPDATA%\water-reminder\session.bin`，不保存密码。重新启动时验证会话并读取云端记录。取消勾选后仅在本次运行中保留会话；注册后默认仅保持本次会话，可退出后通过登录选择免登录。
+
+主动退出会清除本机凭据并尝试撤销服务端会话；密码重设会撤销该账户全部会话。到期、凭据损坏或服务器地址变化时要求重新登录；短暂断网或服务不可用时保留凭据，在账户页点击「重新连接」重试，期间明确使用本地模式。服务器地址改变后不会将旧会话令牌发送到新地址。云端饮水数据仍只保留在内存，本地模式文件保持独立。开机启动是设备设置，不随账户同步。空账户首次迁移继承旧设置；已有账户同日历史目标以云端为准。
+
+3.1.0 的 30 天免登录需要先部署支持 `rememberMe` 的新后端镜像；数据库表结构不变。旧后端可取消勾选后登录，新客户端会在启用免登录前检查 `/api/health` 的 `rememberLoginDays` 能力标记。网页也提供默认勾选的相同选项，使用 HttpOnly/Secure/SameSite Cookie，勾选保存 30 天，取消勾选使用浏览器会话 Cookie。
+
+登录后的修改需要服务器在线，成功收到服务器确认后才显示为保存成功。连接中断时操作可能已到达服务器，请刷新核对后重试，避免重复记账；可退出账户回到本地记录，恢复连接后再迁移。多设备同时修改时通过 revision 防止覆盖，冲突会刷新数据并提示重试。界面可见时每 30 秒刷新，也可手动刷新；设置表单编辑期间不主动重绘。
+
+## 开发、构建与检查
+
+要求 Node.js、Rust stable、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。
 
 ```powershell
 npm ci
@@ -78,10 +69,34 @@ npm run build
 npm run test:smoke
 ```
 
-若当前终端尚未识别 Cargo，将 `%USERPROFILE%/.cargo/bin` 加入 PATH，或重新打开终端。
+若 Rust 未加入 PATH，先执行 `$env:PATH="$env:USERPROFILE\.cargo\bin;$env:PATH"`。构建输出在 `dist/`；`src-tauri/target/`、`src-tauri/gen/`、`node_modules/` 均忽略，不提交。
 
-Rust 单元测试覆盖旧格式兼容、日期及数值校验、跨午夜时段、重复电源事件、恢复计时和文件持久化。`--smoke-test` 在独立数据目录中检查真实 WebView2 页面、IPC、450/500 ml 增删、统计日历设置页面、原生电源监听及提醒窗口创建，结果写到 `%TEMP%/qingyin-rust-smoke/ui-result.json`，失败返回非零退出码。
+需要验证真实服务器的 TLS 和系统代理时，运行 `cargo test --manifest-path src-tauri/Cargo.toml configured_server_connectivity -- --ignored`。该检查只访问内置地址的健康接口，不登录、不发邮件；普通测试默认跳过联网检查。本机开发和 SSH 转发地址直接连接，不经过系统代理。
 
-发布构建开启尺寸优化、LTO、单代码生成单元和符号剥离。依赖锁定于 `Cargo.lock` 与 `package-lock.json`。安装包未配置代码签名。
+```text
+src/                 共用 HTML、CSS、JavaScript 界面
+  js/app.js          今日、日历、趋势、设置
+  js/account.js      账户迁移与排行榜
+  js/auth.js         邮箱验证码注册、登录、找回密码
+  js/bridge.js       Tauri IPC 与本地冒烟检查
+  js/web-bridge.js   浏览器同源 Cookie API
+src-tauri/src/
+  main.rs            应用命令、窗口、托盘与账户状态切换
+  config.rs          内置服务器配置、本机覆盖及地址校验
+  session_store.rs   Windows DPAPI 加密会话存储
+  cloud.rs           HTTPS 云服务与迁移
+  domain.rs          本地数据、校验、计时
+  platform.rs        Windows 原生窗口、电源与开机启动
+scripts/             构建产物整理、冒烟检查、网页资源同步
+config/client.json   打包时内置的服务器地址
+```
 
-参考：[Tauri Windows 前置条件](https://v2.tauri.app/start/prerequisites/)、[WebView2 安装策略](https://v2.tauri.app/zh-cn/distribute/windows-installer/)。
+网页界面以此仓库 `src/` 为唯一编辑来源，修改后执行：
+
+```powershell
+npm run sync:web -- ../water-reminder-server/web
+```
+
+然后分别提交两个仓库。Go 后端部署、SMTP 配置、数据库备份与集成测试步骤见后端仓库 README。
+
+提醒使用 Windows 原生置顶及前台激活机制；UAC 安全桌面、锁屏和部分独占全屏场景受系统限制，普通应用无法覆盖。自动化冒烟测试使用独立临时数据目录，检查 WebView2 界面、IPC、快捷记录、日历/趋势/账户/排行榜页面、原生电源监听和提醒窗口创建，不会修改真实饮水记录。

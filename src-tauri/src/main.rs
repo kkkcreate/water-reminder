@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod cloud;
+mod config;
 mod domain;
 mod platform;
+mod session_store;
 use domain::*;
 use std::{fs, sync::Mutex};
 use tauri::{
@@ -12,6 +15,30 @@ pub struct State {
     store: Store,
     clock: Clock,
     display: String,
+    session: Option<cloud::Session>,
+    local_data: Option<Data>,
+    restore_checked: bool,
+    auth_notice: String,
+    auth_retry: bool,
+}
+impl State {
+    fn commit(&mut self, d: Data) -> Result<(), String> {
+        d.validate()?;
+        if let Some(session) = &self.session {
+            match session.save(&d) {
+                Ok(saved) => self.store.data = saved,
+                Err(e) => {
+                    if let Ok(latest) = session.load() {
+                        self.store.data = latest;
+                    }
+                    return Err(e);
+                }
+            }
+            Ok(())
+        } else {
+            self.store.commit(d)
+        }
+    }
 }
 pub type Shared = Mutex<State>;
 fn snapshot(s: &State) -> serde_json::Value {
@@ -20,6 +47,15 @@ fn snapshot(s: &State) -> serde_json::Value {
         && s.store.data.total(&today()) >= s.store.data.goal(&today()) as u64;
     let blocked = !s.clock.blockers.is_empty();
     v["runtime"] = serde_json::json!({"due":s.clock.due,"blocked":blocked,"active":s.store.data.settings.enabled&&!blocked&&!met&&s.store.data.settings.in_window(),"met":met,"displayMonitor":s.display,"packaged":true,"recovered":s.store.recovered,"smoke":std::env::args().any(|a|a=="--smoke-test")});
+    v["account"] = s
+        .session
+        .as_ref()
+        .map(|c| serde_json::json!({"server":c.base,"user":c.user,"remembered":c.remembered}))
+        .unwrap_or(serde_json::Value::Null);
+    v["localRecords"] =
+        serde_json::json!(s.local_data.as_ref().unwrap_or(&s.store.data).records.len());
+    v["runtime"]["authNotice"] = serde_json::json!(s.auth_notice);
+    v["runtime"]["authRetry"] = serde_json::json!(s.auth_retry);
     v
 }
 fn publish(app: &tauri::AppHandle) {
@@ -101,8 +137,7 @@ fn remind(app: &tauri::AppHandle, preview: bool, placement: &str) -> Result<(), 
     let _ = w.set_focus();
     Ok(())
 }
-#[tauri::command]
-fn get_state(state: tauri::State<Shared>) -> serde_json::Value {
+fn get_snapshot(state: tauri::State<Shared>) -> serde_json::Value {
     snapshot(&state.lock().unwrap())
 }
 fn record(
@@ -115,9 +150,10 @@ fn record(
     {
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
+        cloud::restore_once(&mut s);
         let mut d = s.store.data.clone();
         d.add(amount, day)?;
-        s.store.commit(d)?;
+        s.commit(d)?;
         if current {
             let m = s.store.data.settings.interval;
             s.clock.reset(m);
@@ -127,18 +163,16 @@ fn record(
         close(app);
     }
     publish(app);
-    Ok(get_state(app.state()))
+    Ok(get_snapshot(app.state()))
 }
-#[tauri::command]
-fn add_water(
+fn add_water_sync(
     app: tauri::AppHandle,
     amount: u32,
     day: Option<String>,
 ) -> Result<serde_json::Value, String> {
     record(&app, amount, day)
 }
-#[tauri::command]
-fn remove_water(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, String> {
+fn remove_water_sync(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, String> {
     {
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
@@ -147,13 +181,12 @@ fn remove_water(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, 
             return Err("记录不存在".into());
         }
         d.records.retain(|r| r.id != id);
-        s.store.commit(d)?;
+        s.commit(d)?;
     }
     publish(&app);
-    Ok(get_state(app.state()))
+    Ok(get_snapshot(app.state()))
 }
-#[tauri::command]
-fn save_settings(app: tauri::AppHandle, value: Settings) -> Result<serde_json::Value, String> {
+fn save_settings_sync(app: tauri::AppHandle, value: Settings) -> Result<serde_json::Value, String> {
     value.validate()?;
     {
         let state = app.state::<Shared>();
@@ -163,7 +196,7 @@ fn save_settings(app: tauri::AppHandle, value: Settings) -> Result<serde_json::V
         let mut d = s.store.data.clone();
         d.goals.insert(today(), value.goal);
         d.settings = value.clone();
-        if let Err(e) = s.store.commit(d) {
+        if let Err(e) = s.commit(d) {
             let _ = platform::autostart(old);
             return Err(e);
         }
@@ -171,7 +204,7 @@ fn save_settings(app: tauri::AppHandle, value: Settings) -> Result<serde_json::V
     }
     close(&app);
     publish(&app);
-    Ok(get_state(app.state()))
+    Ok(get_snapshot(app.state()))
 }
 #[tauri::command]
 async fn preview_reminder(app: tauri::AppHandle, placement: String) -> Result<(), String> {
@@ -218,8 +251,7 @@ async fn export_data(app: tauri::AppHandle) -> Result<bool, String> {
     .map_err(|e| e.to_string())?;
     Ok(true)
 }
-#[tauri::command]
-async fn import_data(app: tauri::AppHandle) -> Result<bool, String> {
+fn import_data_sync(app: tauri::AppHandle) -> Result<bool, String> {
     let Some(file) = rfd::FileDialog::new()
         .add_filter("JSON", &["json"])
         .pick_file()
@@ -229,9 +261,14 @@ async fn import_data(app: tauri::AppHandle) -> Result<bool, String> {
     let mut data: Data = serde_json::from_slice(&fs::read(file).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     data.validate()?;
+    let cloud_mode = app.state::<Shared>().lock().unwrap().session.is_some();
     let result = rfd::MessageDialog::new()
         .set_title("恢复备份")
-        .set_description("将替换当前数据，替换前会保留独立备份。是否继续？")
+        .set_description(if cloud_mode {
+            "将备份合并到当前登录账户，重复记录会跳过，本地原文件保留。是否继续？"
+        } else {
+            "将替换当前数据，替换前会保留独立备份。是否继续？"
+        })
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
     if result != rfd::MessageDialogResult::Yes {
@@ -241,16 +278,28 @@ async fn import_data(app: tauri::AppHandle) -> Result<bool, String> {
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
         data.settings.auto_start = s.store.data.settings.auto_start;
-        fs::copy(
-            &s.store.file,
-            s.store
-                .file
-                .with_extension(format!("json.before-import-{}", now())),
-        )
-        .map_err(|e| e.to_string())?;
-        let m = data.settings.interval;
-        s.store.commit(data)?;
-        s.clock.reset(m);
+        if let Some(session) = &s.session {
+            let reply = session.request(
+                "POST",
+                "/api/migrations/local",
+                Some(&serde_json::to_value(&data).map_err(|e| e.to_string())?),
+            )?;
+            let mut merged: Data =
+                serde_json::from_value(reply["data"].clone()).map_err(|e| e.to_string())?;
+            merged.settings.auto_start = platform::is_autostart();
+            s.store.data = merged;
+        } else {
+            fs::copy(
+                &s.store.file,
+                s.store
+                    .file
+                    .with_extension(format!("json.before-import-{}", now())),
+            )
+            .map_err(|e| e.to_string())?;
+            let m = data.settings.interval;
+            s.commit(data)?;
+            s.clock.reset(m);
+        }
     }
     close(&app);
     publish(&app);
@@ -266,6 +315,49 @@ fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
         serde_json::json!({"ok":ok,"message":message}).to_string(),
     );
     app.exit(if ok { 0 } else { 1 });
+}
+#[tauri::command]
+async fn add_water(
+    app: tauri::AppHandle,
+    amount: u32,
+    day: Option<String>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || add_water_sync(app, amount, day))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn remove_water(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || remove_water_sync(app, id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn save_settings(
+    app: tauri::AppHandle,
+    value: Settings,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || save_settings_sync(app, value))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn import_data(app: tauri::AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || import_data_sync(app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_state(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let shared = app.state::<Shared>();
+        let mut s = shared.lock().unwrap();
+        cloud::restore_once(&mut s);
+        snapshot(&s)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke-test");
@@ -286,14 +378,24 @@ fn main() {
         }
     };
     let clock = Clock::new(&store.data.settings);
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    let builder = tauri::Builder::default();
+    let builder = if smoke {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main(app)
         }))
+    };
+    builder
         .manage(Mutex::new(State {
             store,
             clock,
             display: "starting".into(),
+            session: None,
+            local_data: None,
+            restore_checked: false,
+            auth_notice: String::new(),
+            auth_retry: false,
         }))
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -305,7 +407,8 @@ fn main() {
             close_preview,
             export_data,
             import_data,
-            smoke_result
+            smoke_result,
+            cloud::cloud_action
         ])
         .setup(move |app| {
             let show = MenuItem::with_id(app, "show", "打开轻饮", true, None::<&str>)?;
@@ -321,12 +424,16 @@ fn main() {
                     "show" => show_main(app),
                     "quit" => app.exit(0),
                     "450" | "500" => {
-                        if let Err(e) = record(app, e.id.as_ref().parse().unwrap(), None) {
-                            rfd::MessageDialog::new()
-                                .set_title("记录失败")
-                                .set_description(e)
-                                .show();
-                        }
+                        let app = app.clone();
+                        let amount = e.id.as_ref().parse().unwrap();
+                        std::thread::spawn(move || {
+                            if let Err(e) = record(&app, amount, None) {
+                                rfd::MessageDialog::new()
+                                    .set_title("记录失败")
+                                    .set_description(e)
+                                    .show();
+                            }
+                        });
                     }
                     _ => (),
                 })
