@@ -18,7 +18,7 @@
 
 ## 安装与使用
 
-支持 Windows 10 / 11 x64，依赖系统 WebView2。运行 `dist/qingyin-3.0.1.exe` 或安装 `dist/轻饮_3.0.1_x64_zh-CN.msi`。程序不包含系统共享的 WebView2 运行时；安装器在缺少 WebView2 时联网下载。
+支持 Windows 10 / 11 x64，依赖系统 WebView2。运行 `dist/qingyin-3.0.2.exe` 或安装 `dist/轻饮_3.0.2_x64_zh-CN.msi`。程序不包含系统共享的 WebView2 运行时；安装器在缺少 WebView2 时联网下载。
 
 请先从旧客户端托盘菜单退出，再正常运行新版，避免两个版本同时提醒、写入同一份本地数据。本次构建使用带版本号的独立程序，保留原来的 `dist/qingyin.exe`。如果开启开机启动，新版正常启动会将启动项更新到新版路径，之后不要随意移动免安装程序。
 
