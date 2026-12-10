@@ -10,6 +10,7 @@
     "test:smoke": "node scripts/smoke.mjs",
     "sync:web": "node scripts/sync-web.mjs",
     "test:ui": "node scripts/test-ui.cjs",
+    "test:admin": "node scripts/test-admin.cjs",
     "test:web": "node scripts/test-web-storage.cjs"
   },
   "author": "QingYin",
