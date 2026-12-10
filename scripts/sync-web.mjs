@@ -14,12 +14,12 @@ async function copy(from,to){
 }
 await copy(source,destination);
 // 网页资源使用内容摘要，更新后避免命中旧版本的 CDN 缓存。
-for (const name of ['index.html','reminder.html']) {
+for (const name of ['index.html','reminder.html','admin.html']) {
   let html=await readFile(path.join(destination,name),'utf8');
-  const refs=[...html.matchAll(/(?:src|href)="((?:js|styles)\/[^"?]+)"/g)];
-  for (const [,ref] of refs) {
+  const refs=[...html.matchAll(/(?:src|href)="((?:js|styles)\/[^"?]+)(\?[^"\s]*)?"/g)];
+  for (const [,ref,query=''] of refs) {
     const hash=createHash('sha256').update(await readFile(path.join(destination,ref))).digest('hex').slice(0,12);
-    html=html.replaceAll(`"${ref}"`,`"${ref}?v=${hash}"`);
+    html=html.replaceAll(`"${ref}${query}"`,`"${ref}?v=${hash}"`);
   }
   await writeFile(path.join(destination,name),html);
 }

@@ -5,11 +5,11 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
  const data={version:1,revision:0,settings:{goal:2000,interval:60,enabled:true,placement:'center',start:'08:00',end:'22:00',stopAtGoal:true,autoStart:false,closeAction:'tray',quickAmounts:[450,500]},goals:{[day]:2000},records:[],account:null,runtime:{}};
  const latest={version:'3.4.0',publishedAt:'2026-12-10T00:00:00Z',notes:'新增下载和更新\n<script>unsafe</script>',size:5000000,url:'https://github.com/kkkcreate/water-reminder/releases/download/v3.4.0/qingyin-3.4.0-windows-x64.msi'};
- let rankingCalls=[],failure=false;
+ let rankingCalls=[],failure=false,githubEnabled=false;
  const server=http.createServer((req,res)=>{
   const u=new URL(req.url,'http://localhost'),reply=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
   if(u.pathname==='/api/me')return reply(401,{error:'未登录'});
-  if(u.pathname==='/api/auth/providers')return reply(200,{github:true});
+  if(u.pathname==='/api/auth/providers')return reply(200,{github:githubEnabled});
   if(u.pathname==='/api/releases/desktop')return reply(failure?503:200,failure?{error:'版本服务暂不可用'}:latest);
   if(u.pathname==='/api/leaderboard'){rankingCalls.push(u.searchParams.get('period'));return reply(200,{items:[{rank:1,userId:9,nickname:'小林',amount:1500,avatar:''},{rank:2,userId:10,nickname:'小周',amount:450,avatar:''}],total:60,page:Number(u.searchParams.get('page')),pageSize:50});}
   const file=path.join(root,u.pathname==='/'?'index.html':u.pathname);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);return res.end();}
@@ -23,9 +23,13 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await page.locator('nav [data-page="leaderboard"]').click();await page.getByText('1.5 L',{exact:true}).waitFor();await page.getByText('450 ml',{exact:true}).waitFor();assert.equal(await page.locator('.is-me').count(),0);
   for(const period of ['week','month','year']){await page.locator(`[data-ranking="${period}"]`).click();await page.getByText('小林',{exact:true}).waitFor();}
   await page.locator('#ranking-next').click();await page.getByText('2 / 2',{exact:true}).waitFor();assert.deepEqual(rankingCalls.slice(0,4),['day','week','month','year']);
+  for(const name of ['stats','calendar','settings','leaderboard']){await page.locator('nav [data-page="'+name+'"]').click();assert.equal(new URL(page.url()).searchParams.get('page'),name);await page.reload();await page.locator('#content[data-page="'+name+'"]').waitFor();}
+  await page.locator('nav [data-page="stats"]').click();await page.locator('nav [data-page="settings"]').click();await page.goBack();await page.locator('#content[data-page="stats"]').waitFor();await page.goForward();await page.locator('#content[data-page="settings"]').waitFor();
   await page.locator('nav [data-page="download"]').click();await page.locator('.release-link').waitFor();assert.equal(await page.locator('.release-link').getAttribute('href'),latest.url);assert.equal(await page.locator('.release-notes script').count(),0);
   await page.screenshot({path:path.join(out,'web-download.png'),fullPage:true});failure=true;await page.locator('#check-update').click();await page.getByText('版本服务暂不可用',{exact:true}).waitFor();failure=false;await page.locator('#check-update').click();await page.locator('.release-error').waitFor({state:'hidden'});
-  await page.locator('nav [data-page="account"]').click();await page.getByRole('button',{name:'使用 GitHub 登录',exact:true}).waitFor();assert.equal(await page.locator('input[name="rememberMe"]').isChecked(),true);
+  await page.locator('nav [data-page="account"]').click();await page.waitForTimeout(150);assert.equal(await page.locator('#github-login').count(),0);githubEnabled=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByRole('button',{name:'使用 GitHub 登录',exact:true}).waitFor();
+  const layout=await page.evaluate(()=>{const github=document.querySelector('#github-login').getBoundingClientRect(),email=document.querySelector('[name="email"]').getBoundingClientRect();return {width:Math.abs(github.width-email.width)<1,left:Math.abs(github.left-email.left)<1,above:github.bottom<email.top};});assert.deepEqual(layout,{width:true,left:true,above:true});await page.screenshot({path:path.join(out,'login.png'),fullPage:true});
+  await page.locator('[data-auth-mode="register"]').click();await page.locator('[name="nickname"]').waitFor();await page.locator('[data-auth-mode="login"]').click();await page.locator('[data-auth-mode="reset_password"]').click();assert.equal(await page.locator('#github-auth').count(),0);await page.locator('[data-auth-mode="login"]').click();assert.equal(await page.locator('input[name="rememberMe"]').isChecked(),true);
   const native=await browser.newPage({viewport:{width:1240,height:860}});native.on('pageerror',e=>errors.push(e.message));
   await native.addInitScript(({data,latest})=>{
    let installed=0,failed=false,polls=0;window.testInstalled=()=>installed;window.testFail=value=>failed=value;
@@ -44,6 +48,6 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await native.evaluate(()=>testFail(false));await native.locator('#check-update').click();await native.locator('#download-update').click();await native.locator('#install-update').click();assert.equal(await native.evaluate(()=>testInstalled()),0);await native.locator('#cancel-update').click();assert.equal(await native.evaluate(()=>testInstalled()),0);await native.locator('#install-update').click();await native.locator('#confirm-update').click();assert.equal(await native.evaluate(()=>testInstalled()),1);await native.locator('#cancel-update').click();
   await native.locator('nav [data-page="account"]').click();await native.locator('#github-login').click();await native.getByText('已绑定',{exact:true}).waitFor();assert.equal(await native.locator('#auth-form').count(),0);
   await page.setViewportSize({width:390,height:844});await page.locator('nav [data-page="download"]').click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(out,'mobile-download.png'),fullPage:true});assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({ok:true,checks:['游客排行榜四周期和分页','毫升与升','Logo和favicon','网页下载链接与失败重试','更新签名失败阻止安装','确认后才安装','桌面GitHub授权轮询','移动端布局'],screenshots:out}));
+  console.log(JSON.stringify({ok:true,checks:['游客排行榜四周期和分页','毫升与升','Logo和favicon','网页下载链接与失败重试','更新签名失败阻止安装','确认后才安装','桌面GitHub授权轮询','移动端布局','配置启用后自动刷新入口','第三方登录与邮箱同宽且置顶','注册和找回密码切换','刷新保留页签','浏览器前进后退还原页签'],screenshots:out}));
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
