@@ -12,7 +12,8 @@
     "test:ui": "node scripts/test-ui.cjs",
     "test:admin": "node scripts/test-admin.cjs",
     "test:web": "node scripts/test-web-storage.cjs",
-    "test:distribution": "node scripts/test-distribution.cjs"
+    "test:distribution": "node scripts/test-distribution.cjs",
+    "test:updates": "node scripts/test-auto-updates.cjs"
   },
   "author": "QingYin",
   "license": "MIT",

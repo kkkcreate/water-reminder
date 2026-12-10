@@ -2,6 +2,10 @@
 
 3.4.0 起提供「软件更新」。更早的版本需要先手动下载安装包升级一次，此后可在软件内检查、下载并确认安装更新。本地数据目录和免登录凭据保留，安装更新会关闭软件。
 
+3.4.1 起默认启用自动更新：启动约 15 秒后检查，成功检查后每 6 小时再次检查，网络故障时约 1 小时后重试。发现新版后在后台下载并验证签名，准备好后在主窗口显示「重启并更新」，由用户确认后覆盖升级并重新打开，不需要卸载旧版。关闭自动更新后仍可手动检查。
+
+「偏好设置」和「软件更新」中的开关共用本机 `update-settings.json`，修改后立即保存，不同步到账户其他设备。自动检查失败不弹出打断窗口；不通过签名校验的安装包不能安装。
+
 发布前同步修改 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 的版本，运行测试并构建。Tauri 更新公钥存于 `src-tauri/tauri.conf.json`；私钥必须保存在仓库外，备份到安全位置，不能提交至开源仓库或上传为 Release 附件。丢失或更换私钥会导致旧客户端无法验证后续更新。
 
 ```powershell
@@ -19,4 +23,4 @@ npm run build
 
 先上传全部文件至草稿 Release，再发布，防止下载服务读到尚未完整上传的版本。后端 `/api/releases/desktop` 供网页下载；`/api/updates/windows-x86_64` 供 Tauri 检查版本。客户端只接受本仓库的正式 MSI 地址，并由 Tauri 验证发布签名后安装。此签名用于应用内更新验证，与 Windows Authenticode 代码签名证书不同。
 
-本地验证：`npm test`、`npm run test:ui`、`npm run test:web`、`npm run test:admin`、`npm run test:distribution`；构建后运行 `npm run test:smoke`，使用独立测试目录，不覆盖真实用户记录。
+本地验证：`npm test`、`npm run test:ui`、`npm run test:web`、`npm run test:admin`、`npm run test:distribution`、`npm run test:updates`；构建后运行 `npm run test:smoke`，使用独立测试目录，不覆盖真实用户记录。

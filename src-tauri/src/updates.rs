@@ -40,9 +40,47 @@ fn valid_installer(version: &str, url: &str) -> bool {
     version.split('.').count()==3 && version.split('.').all(|part| !part.is_empty() && part.chars().all(|c|c.is_ascii_digit())) &&
         url==format!("https://github.com/kkkcreate/water-reminder/releases/download/v{version}/qingyin-{version}-windows-x64.msi")
 }
+fn preference_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let shared = app.state::<crate::Shared>();
+    let state = shared.lock().map_err(|_| "无法读取更新设置")?;
+    Ok(state.store.file.with_file_name("update-settings.json"))
+}
+fn read_automatic(file: &std::path::Path) -> Result<bool, String> {
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(_) => return Err("无法读取自动更新设置".into()),
+    };
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "自动更新设置损坏，请重新设置")?;
+    value["automatic"]
+        .as_bool()
+        .ok_or_else(|| "自动更新设置无效，请重新设置".into())
+}
+fn write_automatic(file: &std::path::Path, enabled: bool) -> Result<(), String> {
+    let temp = file.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::write(&temp, json!({"automatic": enabled}).to_string())
+        .map_err(|_| "无法保存自动更新设置")?;
+    if crate::platform::replace(&temp, file).is_err() {
+        let _ = std::fs::remove_file(temp);
+        return Err("无法更新设置，请检查数据目录权限".into());
+    }
+    Ok(())
+}
 #[tauri::command]
-pub fn update_status(app: tauri::AppHandle, state: tauri::State<'_, Updates>) -> Value {
-    json!({"currentVersion":app.package_info().version.to_string(),"ready":state.ready.lock().unwrap().is_some(),"busy":state.busy.load(Ordering::SeqCst)})
+pub fn set_automatic_updates(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    write_automatic(&preference_path(&app)?, enabled)?;
+    Ok(enabled)
+}
+#[tauri::command]
+pub fn update_status(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Updates>,
+) -> Result<Value, String> {
+    let automatic = read_automatic(&preference_path(&app)?);
+    Ok(
+        json!({"automatic":automatic.as_ref().copied().unwrap_or(false),"settingsError":automatic.err(),"currentVersion":app.package_info().version.to_string(),"ready":state.ready.lock().unwrap().is_some(),"busy":state.busy.load(Ordering::SeqCst)}),
+    )
 }
 #[tauri::command]
 pub async fn check_update(
@@ -77,6 +115,7 @@ pub async fn check_update(
             .map_err(|_| "更新地址无效")?])
         .map_err(|_| "更新配置无效")?
         .timeout(Duration::from_secs(120))
+        .restart_after_install(true)
         .build()
         .map_err(|_| "更新组件初始化失败")?
         .check()
@@ -138,6 +177,23 @@ pub fn install_update(state: tauri::State<'_, Updates>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_updates_persist_and_corruption_does_not_enable_them() {
+        let dir =
+            std::env::temp_dir().join(format!("qingyin-update-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("update-settings.json");
+        assert!(read_automatic(&file).unwrap());
+        write_automatic(&file, false).unwrap();
+        assert!(!read_automatic(&file).unwrap());
+        write_automatic(&file, true).unwrap();
+        assert!(read_automatic(&file).unwrap());
+        std::fs::write(&file, "broken").unwrap();
+        assert!(read_automatic(&file).is_err());
+        write_automatic(&file, false).unwrap();
+        assert!(!read_automatic(&file).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn installer_requires_exact_release_origin() {
         let url="https://github.com/kkkcreate/water-reminder/releases/download/v3.4.0/qingyin-3.4.0-windows-x64.msi";
