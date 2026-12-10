@@ -9,7 +9,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await page.addInitScript(()=>{
    const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
    const data={version:1,revision:0,settings:{goal:2000,interval:60,enabled:true,placement:'center',start:'08:00',end:'22:00',stopAtGoal:true,autoStart:false,closeAction:'tray',quickAmounts:[450,500]},goals:{[day]:2000},records:[],account:{user:{id:7,username:'tester',nickname:'小林',email:'test@example.test',githubLogin:'octocat',hasPassword:true}},runtime:{}};
-   let verified=false,verifyGithub=false;window.actions=[];
+   let verified=false,verifyGithub=false;window.actions=[];window.setTestRole=role=>data.account.user.role=role;
    window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
     if(command==='get_state')return structuredClone(data);
     if(command==='update_status')return {automatic:false,currentVersion:'3.5.0',updatedFrom:sessionStorage.getItem('updated')?null:'3.4.1'};
@@ -38,6 +38,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   });
   await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('#updated-dialog').waitFor();assert.equal(await page.locator('.release-notes').count(),0);await page.locator('#updated-dismiss').click();await page.reload();await page.locator('.quick-buttons').waitFor();assert.equal(await page.locator('#updated-dialog').count(),0);
   await page.locator('nav [data-page="account"]').click();await page.locator('#edit-username').waitFor();await page.getByText('test@example.test',{exact:true}).waitFor();await page.getByText('octocat',{exact:true}).waitFor();await page.screenshot({path:path.join(out,'account.png'),fullPage:true});
+  await page.evaluate(async()=>{setTestRole('admin');state=await water.getState();render();});assert.equal(await page.locator('#edit-email,#unlink-email,#edit-password,#delete-account').count(),0);await page.evaluate(async()=>{setTestRole('user');state=await water.getState();render();});
   await page.locator('#edit-username').click();await page.locator('#account-dialog input[name=username]').fill('taken');await page.locator('#account-dialog [type=submit]').click();await page.getByText('用户名已被使用',{exact:true}).waitFor();await page.locator('#account-dialog input[name=username]').fill('renamed');await page.locator('#account-dialog [type=submit]').click();await page.locator('.profile-heading h2').filter({hasText:'renamed'}).waitFor();
   async function verify(){await page.locator('#account-dialog input[name=password]').fill('correct-password');await page.locator('#account-dialog [type=submit]').click();}
   await page.locator('#edit-email').click();await page.locator('#account-dialog input[name=password]').fill('wrong');await page.locator('#account-dialog [type=submit]').click();await page.getByText('当前密码不正确',{exact:true}).waitFor();await verify();await page.locator('#account-dialog input[name=email]').fill('new@example.test');await page.locator('#account-send-code').click();await page.locator('#account-dialog input[name=code]').fill('123456');await page.locator('#account-dialog [type=submit]').click();await page.getByText('new@example.test',{exact:true}).waitFor();
