@@ -60,6 +60,20 @@ fn version_notice(file: &std::path::Path, current: &str) -> Result<Option<String
     std::fs::write(file, current).map_err(|_| "无法保存版本状态".to_string())?;
     Ok(None)
 }
+fn installed_release_notes(current: &str) -> Vec<String> {
+    // 说明随安装包编译，离线也能展示，避免误用服务器上更高版本的内容。
+    let release: Value = serde_json::from_str(include_str!("../../config/release-notes.json"))
+        .expect("内置更新说明格式无效");
+    if release["version"].as_str() != Some(current) {
+        return Vec::new();
+    }
+    release["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|note| note.as_str().map(str::to_owned))
+        .collect()
+}
 #[tauri::command]
 pub fn acknowledge_update(app: tauri::AppHandle) -> Result<(), String> {
     std::fs::write(
@@ -108,7 +122,7 @@ pub fn update_status(
     .ok()
     .flatten();
     Ok(
-        json!({"updatedFrom":updated_from,"automatic":automatic.as_ref().copied().unwrap_or(false),"settingsError":automatic.err(),"currentVersion":app.package_info().version.to_string(),"ready":state.ready.lock().unwrap().is_some(),"busy":state.busy.load(Ordering::SeqCst)}),
+        json!({"updatedFrom":updated_from,"releaseNotes":installed_release_notes(&app.package_info().version.to_string()),"automatic":automatic.as_ref().copied().unwrap_or(false),"settingsError":automatic.err(),"currentVersion":app.package_info().version.to_string(),"ready":state.ready.lock().unwrap().is_some(),"busy":state.busy.load(Ordering::SeqCst)}),
     )
 }
 #[tauri::command]
@@ -206,6 +220,13 @@ pub fn install_update(state: tauri::State<'_, Updates>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn release_notes_match_installed_version() {
+        let notes = installed_release_notes(env!("CARGO_PKG_VERSION"));
+        assert!(!notes.is_empty(), "发布版本必须包含对应更新说明");
+        assert!(notes.iter().all(|note| !note.trim().is_empty()));
+        assert!(installed_release_notes("0.0.0").is_empty());
+    }
     #[test]
     fn update_notice_only_after_upgrade() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

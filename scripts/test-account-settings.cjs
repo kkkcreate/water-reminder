@@ -12,7 +12,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
    let verified=false,verifyGithub=false;window.actions=[];window.setTestRole=role=>data.account.user.role=role;
    window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
     if(command==='get_state')return structuredClone(data);
-    if(command==='update_status')return {automatic:false,currentVersion:'3.5.0',updatedFrom:sessionStorage.getItem('updated')?null:'3.4.1'};
+    if(command==='update_status')return {automatic:false,currentVersion:'3.5.2',updatedFrom:sessionStorage.getItem('updated')?null:'3.5.1',releaseNotes:['更新内容仅在安装完成后展示','<script>unsafe</script>']};
     if(command==='acknowledge_update'){sessionStorage.setItem('updated','1');return;}
     if(command==='cloud_action'){
      const a=args.action,v=args.value||{};window.actions.push({a,v});
@@ -37,7 +37,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
     throw Error(command);
    }}};
   });
-  await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('#updated-dialog').waitFor();assert.equal(await page.locator('.release-notes').count(),0);await page.locator('#updated-dismiss').click();await page.reload();await page.locator('.quick-buttons').waitFor();assert.equal(await page.locator('#updated-dialog').count(),0);
+  await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('#updated-dialog').waitFor();assert.match(await page.locator('#updated-dialog').textContent(),/更新内容仅在安装完成后展示/);assert.equal(await page.locator('#updated-dialog script').count(),0);assert.equal(await page.locator('#update-dialog').count(),0);await page.screenshot({path:path.join(out,'update-complete.png'),fullPage:true});await page.locator('#updated-dismiss').click();await page.reload();await page.locator('.quick-buttons').waitFor();assert.equal(await page.locator('#updated-dialog').count(),0);
   await page.locator('nav [data-page="account"]').click();await page.locator('#edit-username').waitFor();await page.getByText('test@example.test',{exact:true}).waitFor();await page.getByText('octocat',{exact:true}).waitFor();await page.screenshot({path:path.join(out,'account.png'),fullPage:true});
   await page.evaluate(async()=>{setTestRole('admin');state=await water.getState();render();});assert.equal(await page.locator('#edit-email,#unlink-email,#edit-password,#delete-account').count(),0);await page.evaluate(async()=>{setTestRole('user');state=await water.getState();render();});
   await page.locator('#edit-username').click();await page.locator('#account-dialog input[name=username]').fill('taken');await page.locator('#account-dialog [type=submit]').click();await page.getByText('用户名已被使用',{exact:true}).waitFor();await page.locator('#account-dialog input[name=username]').fill('renamed');await page.locator('#account-dialog [type=submit]').click();await page.locator('.profile-heading p').filter({hasText:'@renamed'}).waitFor();assert.equal(await page.locator('.profile-heading h2').textContent(),'小林');await page.locator('#edit-nickname').click();await page.locator('#account-dialog input[name=nickname]').fill('新的昵称');await page.locator('#account-dialog [type=submit]').click();await page.locator('.profile-heading h2').filter({hasText:'新的昵称'}).waitFor();assert.equal(await page.locator('.profile-heading p').textContent(),'@renamed');

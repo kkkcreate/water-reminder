@@ -8,6 +8,8 @@ const output = path.join(root, 'dist');
 const release = path.join(root, 'src-tauri', 'target', 'release');
 const installers = path.join(release, 'bundle', 'msi');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+const notes = JSON.parse(await readFile(path.join(root, 'config', 'release-notes.json'), 'utf8'));
+if (notes.version !== version || !Array.isArray(notes.notes) || !notes.notes.length || notes.notes.some(note => typeof note !== 'string' || !note.trim())) throw new Error('请为本次发布填写对应版本的更新说明。');
 const files = (await readdir(installers)).filter(file => file.endsWith('.msi') && file.includes(`_${version}_`));
 if (!files.length) throw new Error('未找到 MSI 安装包，请先完成 Tauri 构建。');
 await mkdir(output, { recursive: true });
