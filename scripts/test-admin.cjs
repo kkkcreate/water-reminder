@@ -19,6 +19,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   await page.route('**/api/**',async route=>{
    const req=route.request(),url=new URL(req.url()),body=req.postDataJSON(),headers=req.headers();let data={},status=200;
    if(url.pathname==='/api/me'){if(current)data=current;else{status=401;data={error:'请登录'};}}
+   else if(url.pathname==='/api/state'){const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());data={version:1,revision:0,records:[],goals:{[day]:2000},settings:{goal:2000,interval:60,enabled:true,placement:'center',start:'08:00',end:'22:00',stopAtGoal:true,autoStart:false,closeAction:'tray',quickAmounts:[450,500]}};}
    else if(url.pathname==='/api/auth/login'){current=body.email===admin.email?admin:users[1];data={user:current};}
    else if(url.pathname==='/api/auth/logout'){current=null;}
    else if(url.pathname==='/api/admin/users'){
@@ -56,6 +57,11 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   await page.getByRole('button',{name:'用户管理',exact:true}).click();await page.getByText('小林',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(out,'mobile.png'),fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.goto(`http://127.0.0.1:${server.address().port}/?account=1`);
+  await page.getByRole('link',{name:'用户管理',exact:true}).waitFor();
+  current={...admin,id:8,email:'ordinary@example.test',role:'user'};
+  await page.reload();await page.getByText(current.email,{exact:true}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'用户管理',exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,checked:['管理员登录','普通用户拒绝','安全渲染昵称','保护自身账户','禁用与恢复','强制退出','删除确认','操作记录','移动布局'],screenshots:out}));
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
