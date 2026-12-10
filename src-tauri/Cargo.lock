@@ -2775,12 +2775,13 @@ dependencies = [
 
 [[package]]
 name = "qingyin"
-version = "3.4.1"
+version = "3.5.0"
 dependencies = [
  "chrono",
  "reqwest",
  "rfd",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "tauri",

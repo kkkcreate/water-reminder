@@ -6,6 +6,8 @@
 
 「偏好设置」和「软件更新」中的开关共用本机 `update-settings.json`，修改后立即保存，不同步到账户其他设备。自动检查失败不弹出打断窗口；不通过签名校验的安装包不能安装。
 
+3.5.0 起软件内不展示更新内容，也不再弹出安装前确认框；用户点击「重启并更新」即启动安装。成功升级并重新打开后，仅显示一次「更新完成」。版本记录从本版开始保存在 `last-version.txt`；首次建立版本记录不弹提示，避免把首次安装误判为升级。GitHub Release 继续保留版本说明，便于维护者追溯。
+
 发布前同步修改 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 的版本，运行测试并构建。Tauri 更新公钥存于 `src-tauri/tauri.conf.json`；私钥必须保存在仓库外，备份到安全位置，不能提交至开源仓库或上传为 Release 附件。丢失或更换私钥会导致旧客户端无法验证后续更新。
 
 ```powershell

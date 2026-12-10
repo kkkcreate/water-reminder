@@ -438,6 +438,7 @@ fn main() {
             smoke_result,
             cloud::cloud_action,
             updates::update_status,
+            updates::acknowledge_update,
             updates::set_automatic_updates,
             updates::check_update,
             updates::download_update,

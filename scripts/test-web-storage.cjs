@@ -21,6 +21,7 @@ const assert=require('node:assert/strict');
    }
    if(!user){respond(401,{error:'未登录'});return;}
    if(req.headers['x-qingyin-account']&&req.headers['x-qingyin-account']!==user){respond(409,{error:'登录账户已变更'});return;}
+   if(url.pathname==='/api/me/account'&&body.action==='delete'){accounts[user]=fresh();res.setHeader('Set-Cookie','session=; Path=/; Max-Age=0');respond(200,{deleted:true});return;}
    if(url.pathname==='/api/auth/logout'){res.setHeader('Set-Cookie','session=; Path=/; Max-Age=0');respond(200,{ok:true});return;}
    if(url.pathname==='/api/me'){respond(200,{id:user,nickname:user,email:user+'@example.test'});return;}
    if(url.pathname==='/api/state'&&req.method==='GET'){respond(200,accounts[user]);return;}
@@ -70,6 +71,7 @@ const assert=require('node:assert/strict');
   await page.locator('nav [data-page="settings"]').click();const chooser=page.waitForEvent('filechooser');await page.locator('#import').click();
   const file=await chooser;const duplicate={...accounts.a,records:accounts.a.records.slice(0,4)};
   await file.setFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(duplicate))});await page.waitForTimeout(200);assert.equal(await page.evaluate(async()=>(await water.getState()).records.length),4);
+  await page.evaluate(()=>water.cloud('login',{email:'a@example.test',password:'test-password'}));await page.evaluate(()=>water.cloud('account_action',{action:'delete',confirmation:'注销'}));assert.equal(await page.evaluate(async()=>(await water.getState()).account),null);assert.equal(await page.evaluate(async()=>(await water.getState()).records.length),0);await page.reload();await page.locator('#content[data-page]').waitFor();assert.equal(await page.evaluate(async()=>(await water.getState()).records.length),0);
   console.log('网页真实 IndexedDB 验证通过：免登录首页、刷新与重开浏览器、并发标签页、断网记录、登录隔离、同步失败保留、同步去重、退出恢复、存储失败回滚和本地备份导入。');
  }finally{await context?.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

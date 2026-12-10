@@ -45,6 +45,29 @@ fn preference_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String>
     let state = shared.lock().map_err(|_| "无法读取更新设置")?;
     Ok(state.store.file.with_file_name("update-settings.json"))
 }
+fn version_notice(file: &std::path::Path, current: &str) -> Result<Option<String>, String> {
+    let previous = std::fs::read_to_string(file).ok();
+    if let Some(ref previous) = previous {
+        if let (Ok(old), Ok(new)) = (
+            semver::Version::parse(previous.trim()),
+            semver::Version::parse(current),
+        ) {
+            if new > old {
+                return Ok(Some(previous.trim().into()));
+            }
+        }
+    }
+    std::fs::write(file, current).map_err(|_| "无法保存版本状态".to_string())?;
+    Ok(None)
+}
+#[tauri::command]
+pub fn acknowledge_update(app: tauri::AppHandle) -> Result<(), String> {
+    std::fs::write(
+        preference_path(&app)?.with_file_name("last-version.txt"),
+        app.package_info().version.to_string(),
+    )
+    .map_err(|_| "无法保存版本状态".into())
+}
 fn read_automatic(file: &std::path::Path) -> Result<bool, String> {
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,
@@ -78,8 +101,14 @@ pub fn update_status(
     state: tauri::State<'_, Updates>,
 ) -> Result<Value, String> {
     let automatic = read_automatic(&preference_path(&app)?);
+    let updated_from = version_notice(
+        &preference_path(&app)?.with_file_name("last-version.txt"),
+        &app.package_info().version.to_string(),
+    )
+    .ok()
+    .flatten();
     Ok(
-        json!({"automatic":automatic.as_ref().copied().unwrap_or(false),"settingsError":automatic.err(),"currentVersion":app.package_info().version.to_string(),"ready":state.ready.lock().unwrap().is_some(),"busy":state.busy.load(Ordering::SeqCst)}),
+        json!({"updatedFrom":updated_from,"automatic":automatic.as_ref().copied().unwrap_or(false),"settingsError":automatic.err(),"currentVersion":app.package_info().version.to_string(),"ready":state.ready.lock().unwrap().is_some(),"busy":state.busy.load(Ordering::SeqCst)}),
     )
 }
 #[tauri::command]
@@ -177,6 +206,22 @@ pub fn install_update(state: tauri::State<'_, Updates>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_notice_only_after_upgrade() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("last-version.txt");
+        assert_eq!(version_notice(&file, "3.5.0").unwrap(), None);
+        assert_eq!(version_notice(&file, "3.5.0").unwrap(), None);
+        assert_eq!(
+            version_notice(&file, "3.5.1").unwrap(),
+            Some("3.5.0".into())
+        );
+        std::fs::write(&file, "3.5.1").unwrap();
+        assert_eq!(version_notice(&file, "3.5.1").unwrap(), None);
+        assert_eq!(version_notice(&file, "3.5.0").unwrap(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn automatic_updates_persist_and_corruption_does_not_enable_them() {
         let dir =

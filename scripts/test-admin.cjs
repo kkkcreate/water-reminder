@@ -48,9 +48,9 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   await page.locator('#login-form').waitFor({state:'visible'});
   assert.equal(await page.locator('#workspace').isVisible(),false);assert.equal(await page.locator('#admin-nav').isVisible(),false);assert.equal(await page.locator('#error').isVisible(),false);
   await page.screenshot({path:path.join(out,'login.png'),fullPage:true});
-  await page.getByLabel('邮箱',{exact:true}).fill('member@example.test');await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();
+  await page.getByLabel('用户名或邮箱',{exact:true}).fill('member@example.test');await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.getByText('该账户没有管理员权限').waitFor();assert.equal(await page.locator('#workspace').isVisible(),false);
-  await page.getByLabel('邮箱',{exact:true}).fill(admin.email);await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();
+  await page.getByLabel('用户名或邮箱',{exact:true}).fill(admin.email);await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.locator('[data-id="2"][data-action="disable"]').waitFor();
   assert.equal(await page.locator('[data-id="1"]').count(),0);assert.equal(await page.locator('#results img').count(),1);
   assert.deepEqual(await page.locator('#results img.avatar').evaluate(img=>({width:img.getBoundingClientRect().width,height:img.getBoundingClientRect().height,fit:getComputedStyle(img).objectFit})),{width:36,height:36,fit:'cover'});
@@ -76,9 +76,9 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   await page.locator('#admin-github-start').click();await page.waitForURL('https://github.com/login/oauth/authorize?**');
   await page.goto('http://127.0.0.1:'+server.address().port+'/?account=1&githubFlow='+('a'.repeat(64)));await page.waitForURL('**/admin.html');await page.locator('#workspace').waitFor();
   await page.locator('#logout').click();await page.locator('#login-form').waitFor();
-  await page.getByLabel('邮箱',{exact:true}).fill(admin.email);await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByText('小林',{exact:true}).waitFor();
+  await page.getByLabel('用户名或邮箱',{exact:true}).fill(admin.email);await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByText('小林',{exact:true}).waitFor();
   current=null;await page.locator('#refresh').click();await page.locator('#login-form').waitFor();assert.equal(await page.locator('#workspace').isVisible(),false);assert.equal(await page.locator('#admin-nav').isVisible(),false);
-  await page.getByLabel('邮箱',{exact:true}).fill(admin.email);await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByText('小林',{exact:true}).waitFor();
+  await page.getByLabel('用户名或邮箱',{exact:true}).fill(admin.email);await page.getByLabel('密码',{exact:true}).fill('not-a-real-password');await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByText('小林',{exact:true}).waitFor();
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(out,'mobile.png'),fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   const avatarStyle=await page.locator('#results span.avatar').first().evaluate(el=>{const s=getComputedStyle(el);return [s.width,s.height,s.backgroundColor,s.color,s.borderRadius,s.fontSize,s.fontWeight];});

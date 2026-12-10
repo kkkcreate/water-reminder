@@ -295,7 +295,7 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             let result = session.request(
                 "POST",
                 "/api/auth/github/start",
-                Some(&json!({"desktop":true,"secret":secret,"rememberMe":remember,"bind":bind})),
+                Some(&json!({"desktop":true,"secret":secret,"rememberMe":remember,"bind":bind,"verify":value["verify"].as_bool().unwrap_or(false)})),
             )?;
             let flow = result["flow"].as_str().ok_or("登录请求无效")?;
             let url = result["url"].as_str().ok_or("登录地址无效")?;
@@ -355,6 +355,9 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             let binding = flow.bind_user.is_some();
             *guard = None;
             if binding {
+                if auth["verified"] == true {
+                    return Ok(auth);
+                }
                 if auth["linked"] != true {
                     return Err("GitHub 绑定未完成".into());
                 }
@@ -380,7 +383,7 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             {
                 return Err("请先更新服务器以支持 30 天免登录，或取消勾选后登录".into());
             }
-            let mut credentials = json!({"email":value["email"],"password":value["password"],"nickname":value["nickname"].as_str().unwrap_or(""),"code":value["code"].as_str().unwrap_or("")});
+            let mut credentials = json!({"email":value["email"],"password":value["password"],"username":value["username"].as_str().unwrap_or(""),"nickname":value["nickname"].as_str().unwrap_or(""),"code":value["code"].as_str().unwrap_or("")});
             if remember {
                 credentials["rememberMe"] = json!(true);
             }
@@ -470,6 +473,37 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             session.user = session.request("PUT", "/api/me/avatar", Some(&value))?;
             snapshot(&s)
         }
+        "account_code" | "account_verify" => {
+            let session = s.session.as_ref().ok_or("请先登录")?;
+            let path = if action == "account_code" {
+                "/api/me/email-code"
+            } else {
+                "/api/me/verify"
+            };
+            session.request("POST", path, Some(&value))?
+        }
+        "account_action" => {
+            let session = s.session.as_mut().ok_or("请先登录")?;
+            let result = session.request("POST", "/api/me/account", Some(&value))?;
+            if result["deleted"] == true {
+                s.session = None;
+                s.local_data = None;
+                s.store.data = Data::fresh();
+                s.auth_notice.clear();
+                s.auth_retry = false;
+                s.restore_checked = true;
+                session_store::clear(&s.store.file.with_file_name("session.bin"))?;
+                s.store.save(&s.store.data)?;
+                // 再次保存空数据，使应用自动备份中也不保留注销前记录。
+                s.store.save(&s.store.data)?;
+                *app.state::<GithubPending>().0.lock().unwrap() = None;
+                let interval = s.store.data.settings.interval;
+                s.clock.reset(interval);
+            } else {
+                session.user = result;
+            }
+            snapshot(&s)
+        }
         "migration_preview" => {
             let session = s.session.as_ref().ok_or("请先登录")?;
             s.store.data = session.load()?;
@@ -493,7 +527,7 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
     drop(s);
     if matches!(
         action,
-        "login" | "register" | "logout" | "migrate_local" | "restore"
+        "login" | "register" | "logout" | "migrate_local" | "restore" | "account_action"
     ) {
         crate::close(app);
     }
