@@ -41,6 +41,7 @@ impl State {
     }
 }
 pub type Shared = Mutex<State>;
+struct QuickMenu([MenuItem<tauri::Wry>; 2]);
 fn snapshot(s: &State) -> serde_json::Value {
     let mut v = serde_json::to_value(&s.store.data).unwrap();
     let met = s.store.data.settings.stop_at_goal
@@ -52,8 +53,11 @@ fn snapshot(s: &State) -> serde_json::Value {
         .as_ref()
         .map(|c| serde_json::json!({"server":c.base,"user":c.user,"remembered":c.remembered}))
         .unwrap_or(serde_json::Value::Null);
-    v["localRecords"] =
-        serde_json::json!(s.local_data.as_ref().unwrap_or(&s.store.data).records.len());
+    v["localRecords"] = serde_json::json!(s
+        .local_data
+        .as_ref()
+        .map(|local| local.pending_records(&s.store.data).len())
+        .unwrap_or(0));
     v["runtime"]["authNotice"] = serde_json::json!(s.auth_notice);
     v["runtime"]["authRetry"] = serde_json::json!(s.auth_retry);
     v
@@ -61,6 +65,14 @@ fn snapshot(s: &State) -> serde_json::Value {
 fn publish(app: &tauri::AppHandle) {
     let s = app.state::<Shared>();
     let v = snapshot(&s.lock().unwrap());
+    if let Some(menu) = app.try_state::<QuickMenu>() {
+        for (index, item) in menu.0.iter().enumerate() {
+            let label = format!("记录 {} ml", v["settings"]["quickAmounts"][index]);
+            if item.text().ok().as_deref() != Some(&label) {
+                let _ = item.set_text(label);
+            }
+        }
+    }
     let _ = app.emit("state-changed", v);
 }
 fn close(app: &tauri::AppHandle) {
@@ -192,15 +204,27 @@ fn save_settings_sync(app: tauri::AppHandle, value: Settings) -> Result<serde_js
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
         let old = s.store.data.settings.auto_start;
-        platform::autostart(value.auto_start)?;
+        if old != value.auto_start {
+            platform::autostart(value.auto_start)?;
+        }
         let mut d = s.store.data.clone();
-        d.goals.insert(today(), value.goal);
+        let reset = d.settings.interval != value.interval
+            || d.settings.start != value.start
+            || d.settings.end != value.end
+            || d.settings.enabled != value.enabled;
+        if d.settings.goal != value.goal {
+            d.goals.insert(today(), value.goal);
+        }
         d.settings = value.clone();
         if let Err(e) = s.commit(d) {
-            let _ = platform::autostart(old);
+            if old != value.auto_start {
+                let _ = platform::autostart(old);
+            }
             return Err(e);
         }
-        s.clock.reset(value.interval);
+        if reset {
+            s.clock.reset(value.interval);
+        }
     }
     close(&app);
     publish(&app);
@@ -412,10 +436,32 @@ fn main() {
         ])
         .setup(move |app| {
             let show = MenuItem::with_id(app, "show", "打开轻饮", true, None::<&str>)?;
-            let a = MenuItem::with_id(app, "450", "记录 450 ml", true, None::<&str>)?;
-            let b = MenuItem::with_id(app, "500", "记录 500 ml", true, None::<&str>)?;
+            let amounts = app
+                .state::<Shared>()
+                .lock()
+                .unwrap()
+                .store
+                .data
+                .settings
+                .quick_amounts
+                .clone();
+            let a = MenuItem::with_id(
+                app,
+                "quick0",
+                format!("记录 {} ml", amounts[0]),
+                true,
+                None::<&str>,
+            )?;
+            let b = MenuItem::with_id(
+                app,
+                "quick1",
+                format!("记录 {} ml", amounts[1]),
+                true,
+                None::<&str>,
+            )?;
             let quit = MenuItem::with_id(app, "quit", "退出轻饮", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &a, &b, &quit])?;
+            app.manage(QuickMenu([a, b]));
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("轻饮 · 记得喝水")
@@ -423,9 +469,17 @@ fn main() {
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "show" => show_main(app),
                     "quit" => app.exit(0),
-                    "450" | "500" => {
+                    "quick0" | "quick1" => {
                         let app = app.clone();
-                        let amount = e.id.as_ref().parse().unwrap();
+                        let index = if e.id.as_ref() == "quick0" { 0 } else { 1 };
+                        let amount = app
+                            .state::<Shared>()
+                            .lock()
+                            .unwrap()
+                            .store
+                            .data
+                            .settings
+                            .quick_amounts[index];
                         std::thread::spawn(move || {
                             if let Err(e) = record(&app, amount, None) {
                                 rfd::MessageDialog::new()
@@ -499,7 +553,20 @@ fn main() {
             if win.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                     api.prevent_close();
-                    let _ = win.hide();
+                    let exit = win
+                        .state::<Shared>()
+                        .lock()
+                        .unwrap()
+                        .store
+                        .data
+                        .settings
+                        .close_action
+                        == "exit";
+                    if exit {
+                        win.app_handle().exit(0);
+                    } else {
+                        let _ = win.hide();
+                    }
                 }
             }
         })

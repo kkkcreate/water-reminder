@@ -24,6 +24,16 @@ pub struct Settings {
     pub end: String,
     pub stop_at_goal: bool,
     pub auto_start: bool,
+    #[serde(default = "default_close_action")]
+    pub close_action: String,
+    #[serde(default = "default_quick_amounts")]
+    pub quick_amounts: Vec<u32>,
+}
+fn default_close_action() -> String {
+    "tray".into()
+}
+fn default_quick_amounts() -> Vec<u32> {
+    vec![450, 500]
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -36,6 +46,8 @@ impl Default for Settings {
             end: "22:00".into(),
             stop_at_goal: true,
             auto_start: false,
+            close_action: default_close_action(),
+            quick_amounts: default_quick_amounts(),
         }
     }
 }
@@ -53,6 +65,12 @@ fn minute(s: &str) -> Result<u32, String> {
 }
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
+        if !["tray", "exit"].contains(&self.close_action.as_str())
+            || self.quick_amounts.len() != 2
+            || self.quick_amounts.iter().any(|n| !(1..=5000).contains(n))
+        {
+            return Err("关闭方式或快捷饮水量无效".into());
+        }
         if !(100..=10000).contains(&self.goal) || !(1..=240).contains(&self.interval) {
             return Err("目标或提醒间隔超出范围".into());
         }
@@ -95,6 +113,14 @@ pub struct Data {
     pub records: Vec<Record>,
 }
 impl Data {
+    pub fn pending_records(&self, cloud: &Data) -> Vec<Record> {
+        let ids: BTreeSet<_> = cloud.records.iter().map(|r| &r.id).collect();
+        self.records
+            .iter()
+            .filter(|r| !ids.contains(&r.id))
+            .cloned()
+            .collect()
+    }
     pub fn fresh() -> Self {
         Self {
             version: 1,
@@ -336,6 +362,29 @@ mod tests {
         s.commit(d).unwrap();
         assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 500);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn pending_migration_and_preferences() {
+        let mut local = Data::fresh();
+        local.add(450, today()).unwrap();
+        local.add(500, today()).unwrap();
+        let mut cloud = local.clone();
+        cloud.records.pop();
+        assert_eq!(local.pending_records(&cloud).len(), 1);
+        assert_eq!(local.pending_records(&local).len(), 0);
+        cloud.records.clear();
+        assert_eq!(local.pending_records(&cloud).len(), 2);
+        let mut old = serde_json::to_value(&local.settings).unwrap();
+        old.as_object_mut().unwrap().remove("closeAction");
+        old.as_object_mut().unwrap().remove("quickAmounts");
+        let mut settings: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(settings.close_action, "tray");
+        assert_eq!(settings.quick_amounts, vec![450, 500]);
+        settings.close_action = "exit".into();
+        settings.quick_amounts = vec![300, 650];
+        assert!(settings.validate().is_ok());
+        settings.quick_amounts[0] = 0;
+        assert!(settings.validate().is_err());
     }
     #[test]
     fn damaged_file_restores_previous_backup() {

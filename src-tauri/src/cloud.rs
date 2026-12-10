@@ -323,10 +323,22 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
                 None,
             )?
         }
+        "avatar" => {
+            let session = s.session.as_mut().ok_or("请先登录")?;
+            session.user = session.request("PUT", "/api/me/avatar", Some(&value))?;
+            snapshot(&s)
+        }
+        "migration_preview" => {
+            let session = s.session.as_ref().ok_or("请先登录")?;
+            s.store.data = session.load()?;
+            snapshot(&s)
+        }
         "migrate_local" => {
             let session = s.session.as_ref().ok_or("请先登录")?;
-            let local = s.local_data.as_ref().ok_or("本地数据不可用")?;
-            let v = serde_json::to_value(local).map_err(|e| e.to_string())?;
+            let current = session.load()?;
+            let mut local = s.local_data.as_ref().ok_or("本地数据不可用")?.clone();
+            local.records = local.pending_records(&current);
+            let v = serde_json::to_value(&local).map_err(|e| e.to_string())?;
             let reply = session.request("POST", "/api/migrations/local", Some(&v))?;
             let mut d: Data =
                 serde_json::from_value(reply["data"].clone()).map_err(|e| e.to_string())?;
