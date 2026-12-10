@@ -1,4 +1,5 @@
-import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -12,4 +13,11 @@ if (!files.length) throw new Error('未找到 MSI 安装包，请先完成 Tauri
 await mkdir(output, { recursive: true });
 await copyFile(path.join(release, 'qingyin.exe'), path.join(output, `qingyin-${version}.exe`));
 for (const file of files) await copyFile(path.join(installers, file), path.join(output, file));
+const installer=`qingyin-${version}-windows-x64.msi`;
+await copyFile(path.join(installers,files[0]),path.join(output,installer));
+await copyFile(path.join(installers,files[0]+'.sig'),path.join(output,installer+'.sig'));
+const names=[`qingyin-${version}.exe`,installer,installer+'.sig'];
+const sums=[];
+for(const name of names)sums.push(`${createHash('sha256').update(await readFile(path.join(output,name))).digest('hex')}  ${name}`);
+await writeFile(path.join(output,`SHA256SUMS-v${version}.txt`),sums.join('\n')+'\n');
 console.log('发布文件已整理至 dist/');

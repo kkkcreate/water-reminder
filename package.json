@@ -1,6 +1,6 @@
 {
   "name": "water-reminder",
-  "version": "3.2.1",
+  "version": "3.4.0",
   "description": "轻饮：安静的 Windows 喝水提醒与饮水统计",
   "scripts": {
     "start": "tauri dev",
@@ -11,7 +11,8 @@
     "sync:web": "node scripts/sync-web.mjs",
     "test:ui": "node scripts/test-ui.cjs",
     "test:admin": "node scripts/test-admin.cjs",
-    "test:web": "node scripts/test-web-storage.cjs"
+    "test:web": "node scripts/test-web-storage.cjs",
+    "test:distribution": "node scripts/test-distribution.cjs"
   },
   "author": "QingYin",
   "license": "MIT",

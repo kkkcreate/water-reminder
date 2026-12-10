@@ -4,6 +4,7 @@ mod config;
 mod domain;
 mod platform;
 mod session_store;
+mod updates;
 use domain::*;
 use std::{fs, sync::Mutex};
 use tauri::{
@@ -411,6 +412,9 @@ fn main() {
         }))
     };
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
+        .manage(cloud::GithubPending::default())
         .manage(Mutex::new(State {
             store,
             clock,
@@ -432,7 +436,11 @@ fn main() {
             export_data,
             import_data,
             smoke_result,
-            cloud::cloud_action
+            cloud::cloud_action,
+            updates::update_status,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update
         ])
         .setup(move |app| {
             let show = MenuItem::with_id(app, "show", "打开轻饮", true, None::<&str>)?;

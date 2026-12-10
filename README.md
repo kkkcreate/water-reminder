@@ -1,10 +1,12 @@
 # 轻饮 · Windows 客户端与网页界面
 
-轻饮 3.1 使用 **Rust + Tauri 2** 提供 Windows 客户端，使用 **Go + MySQL** 提供多用户服务。保留原来的本地模式，并新增邮箱验证码注册、邮箱找回密码、云端同步与全用户排行榜。
+轻饮 3.4 使用 **Rust + Tauri 2** 提供 Windows 客户端，使用 **Go + MySQL** 提供多用户服务。保留原来的本地模式，并新增邮箱验证码注册、邮箱找回密码、云端同步与全用户排行榜。
 
 - 独立后端仓库：[water-reminder-server](https://github.com/kkkcreate/water-reminder-server)。包含 Go API、网页资源、MySQL 表结构、Docker Compose 和 HTTPS 部署说明。
 - 多用户版本分支：`feature/cloud-multiuser`。
 - 本地版保留分支：[`local-only-v2.0.0`](https://github.com/kkkcreate/water-reminder/tree/local-only-v2.0.0)，保留升级前完整代码。
+
+下载安装与发布流程见 [桌面版本发布](docs/releases.md)。3.4 新增网页下载页、客户端签名更新、GitHub 登录、游客排行榜和统一 Logo。
 
 ## 功能
 
