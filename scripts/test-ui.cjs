@@ -12,9 +12,9 @@ const assert=require('node:assert/strict');
   const page=await browser.newPage({viewport:{width:1240,height:860}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/js/web-bridge.js',route=>route.fulfill({contentType:'text/javascript',body:`
    const fixture={version:1,revision:0,settings:{goal:2000,interval:60,enabled:true,placement:'center',start:'00:00',end:'00:00',stopAtGoal:true,autoStart:false,closeAction:'tray',quickAmounts:[450,500]},goals:{'2020-01-01':2000},records:[],account:{user:{id:1,nickname:'测试用户',email:'test@example.test',avatar:''},server:'https://qingyin.antfe.com'},localRecords:2,runtime:{packaged:true,active:true,blocked:false,met:false,due:Date.now()+3725000}};
-   window.fixture=fixture;window.saved=[];const listeners=[];
+   window.fixture=fixture;window.saved=[];window.ballEnabled=false;window.ballFail=false;const listeners=[];
    const snap=()=>structuredClone(fixture);
-   window.water={desktop:true,updateStatus:async()=>({currentVersion:"3.4.1",automatic:false}),onUpdateProgress:async()=>()=>{},setAutomaticUpdates:async enabled=>enabled,getState:async()=>snap(),subscribe:fn=>listeners.push(fn),saveSettings:async value=>{await new Promise(r=>setTimeout(r,70));fixture.settings=structuredClone(value);window.saved.push(value);return snap();},add:async n=>{fixture.records.push({id:crypto.randomUUID(),day:new Date().toLocaleDateString('sv-SE'),amount:n,at:new Date().toISOString()});return snap();},remove:async id=>{fixture.records=fixture.records.filter(r=>r.id!==id);return snap();},preview:async()=>{},export:async()=>true,import:async()=>false,cloud:async(action,value)=>{if(action==='migration_preview')return snap();if(action==='migrate_local'){fixture.localRecords=0;return {imported:2};}if(action==='avatar'){fixture.account.user.avatar=value.image;return snap();}if(action==='leaderboard')return {total:2,page:1,pageSize:50,items:[{rank:1,userId:1,nickname:'测试用户',amount:1500,avatar:fixture.account.user.avatar},{rank:2,userId:2,nickname:'另一位用户',amount:450}]};return snap();}};
+   window.water={desktop:true,floatingBallStatus:async()=>window.ballEnabled,setFloatingBall:async enabled=>{if(window.ballFail)throw Error("模拟保存失败");window.ballEnabled=enabled;},updateStatus:async()=>({currentVersion:"3.4.1",automatic:false}),onUpdateProgress:async()=>()=>{},setAutomaticUpdates:async enabled=>enabled,getState:async()=>snap(),subscribe:fn=>listeners.push(fn),saveSettings:async value=>{await new Promise(r=>setTimeout(r,70));fixture.settings=structuredClone(value);window.saved.push(value);return snap();},add:async n=>{fixture.records.push({id:crypto.randomUUID(),day:new Date().toLocaleDateString('sv-SE'),amount:n,at:new Date().toISOString()});return snap();},remove:async id=>{fixture.records=fixture.records.filter(r=>r.id!==id);return snap();},preview:async()=>{},export:async()=>true,import:async()=>false,cloud:async(action,value)=>{if(action==='migration_preview')return snap();if(action==='migrate_local'){fixture.localRecords=0;return {imported:2};}if(action==='avatar'){fixture.account.user.avatar=value.image;return snap();}if(action==='leaderboard')return {total:2,page:1,pageSize:50,items:[{rank:1,userId:1,nickname:'测试用户',amount:1500,avatar:fixture.account.user.avatar},{rank:2,userId:2,nickname:'另一位用户',amount:450}]};return snap();}};
   `}));
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForSelector('[data-add="450"]');
   for(const [seconds,expected] of [[3725,'1小时02分05秒'],[3600,'1小时00分00秒'],[3599,'59分59秒'],[125,'2分05秒'],[60,'1分00秒'],[59,'59秒'],[45,'45秒'],[0,'0秒']]){const text=await page.evaluate(seconds=>{state.runtime.due=Date.now()+seconds*1000;return reminderText();},seconds);assert.equal(text,'下次提醒 '+expected);}
@@ -22,6 +22,14 @@ const assert=require('node:assert/strict');
   await page.evaluate(()=>{state.runtime.due=Date.now()+3725000;document.getElementById('reminder-status').textContent=reminderText();});
   await page.screenshot({path:path.join(out,'today.png'),fullPage:true});
   await page.locator('nav [data-page=settings]').click();assert.equal(await page.getByText('保存设置',{exact:true}).count(),0);
+  const ballToggle=page.locator('[data-floating-ball]');
+  await ballToggle.check();await page.waitForFunction(()=>window.ballEnabled);
+  await page.locator('nav [data-page=today]').click();await page.locator('nav [data-page=settings]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-floating-ball]').checked);
+  await page.evaluate(()=>{window.ballFail=true;});await ballToggle.click();
+  await page.waitForFunction(()=>document.querySelector('[data-floating-ball]').checked);
+  await page.evaluate(()=>{window.ballFail=false;});await ballToggle.uncheck();await page.waitForFunction(()=>!window.ballEnabled);
+  assert.equal(await page.evaluate(()=>window.saved.length),0);
   await page.locator('[name=quick0]').fill('300');await page.locator('[name=quick0]').dispatchEvent('change');
   await page.locator('[name=quick1]').fill('650');await page.locator('[name=quick1]').dispatchEvent('change');
   await page.locator('[name=closeAction]').selectOption('exit');

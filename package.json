@@ -1,6 +1,6 @@
 {
   "name": "water-reminder",
-  "version": "3.5.2",
+  "version": "3.6.0",
   "description": "轻饮：安静的 Windows 喝水提醒与饮水统计",
   "scripts": {
     "start": "tauri dev",
@@ -9,6 +9,7 @@
     "postbuild": "node scripts/package.mjs",
     "test:smoke": "node scripts/smoke.mjs",
     "sync:web": "node scripts/sync-web.mjs",
+    "test:floating-ball": "node scripts/test-floating-ball.cjs",
     "test:ui": "node scripts/test-ui.cjs",
     "test:admin": "node scripts/test-admin.cjs",
     "test:web": "node scripts/test-web-storage.cjs",

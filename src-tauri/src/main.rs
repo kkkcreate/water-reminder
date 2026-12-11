@@ -2,6 +2,7 @@
 mod cloud;
 mod config;
 mod domain;
+mod floating_ball;
 mod platform;
 mod session_store;
 mod updates;
@@ -426,6 +427,8 @@ fn main() {
             auth_retry: false,
         }))
         .invoke_handler(tauri::generate_handler![
+            floating_ball::floating_ball_status,
+            floating_ball::set_floating_ball,
             get_state,
             add_water,
             remove_water,
@@ -516,6 +519,14 @@ fn main() {
                     platform::autostart(true)?;
                 }
             }
+            let ball_file = app
+                .state::<Shared>()
+                .lock()
+                .unwrap()
+                .store
+                .file
+                .with_file_name("floating-ball.txt");
+            floating_ball::setup(&handle, ball_file)?;
             platform::monitor(handle.clone());
             if !std::env::args().any(|a| a == "--autostart") {
                 show_main(&handle);
@@ -560,6 +571,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|win, e| {
+            if win.label() == "floating-ball" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    // 保留悬浮窗口，通过偏好设置控制显示，避免关闭后无法再次开启。
+                    api.prevent_close();
+                }
+            }
             if win.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                     api.prevent_close();
