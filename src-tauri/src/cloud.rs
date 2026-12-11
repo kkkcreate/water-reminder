@@ -608,6 +608,58 @@ mod tests {
     }
 
     #[test]
+    fn floating_records_use_latest_server_state_and_never_fall_back_to_local() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut store = Store::load(dir.clone()).unwrap();
+        let mut local = store.data.clone();
+        local.add(100, today()).unwrap();
+        store.commit(local.clone()).unwrap();
+        let mut remote = Data::fresh();
+        remote.add(450, today()).unwrap();
+        remote.revision = 8;
+        let mut saved = remote.clone();
+        saved.add(275, today()).unwrap();
+        saved.revision = 9;
+        let (base, thread) = server(vec![
+            (200, serde_json::to_value(&remote).unwrap()),
+            (200, serde_json::to_value(&saved).unwrap()),
+            (500, json!({"error":"服务暂不可用"})),
+        ]);
+        let mut session = Session::new(&base).unwrap();
+        session.user = json!({"id":7});
+        let clock = Clock::new(&store.data.settings);
+        let mut state = State {
+            store,
+            clock,
+            display: String::new(),
+            session: Some(session),
+            local_data: Some(local.clone()),
+            restore_checked: true,
+            auth_notice: String::new(),
+            auth_retry: false,
+        };
+        assert!(state.record_water(275, today(), Some(Some(8))).is_err());
+        state.record_water(275, today(), Some(Some(7))).unwrap();
+        assert_eq!(state.store.data.total(&today()), 725);
+        assert_eq!(state.store.data.revision, 9);
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 100);
+        assert!(state.record_water(275, today(), Some(Some(7))).is_err());
+        assert_eq!(state.store.data.total(&today()), 725);
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 100);
+        let bodies = thread.join().unwrap();
+        assert!(bodies[0].is_null());
+        let written: Data = serde_json::from_value(bodies[1].clone()).unwrap();
+        assert_eq!(written.revision, 8);
+        assert_eq!(written.total(&today()), 725);
+        assert_eq!(written.records.len(), 2);
+        state.session = None;
+        state.store.data = local;
+        state.record_water(275, today(), Some(None)).unwrap();
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 375);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn account_saves_do_not_overwrite_local_data() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut store = Store::load(dir.clone()).unwrap();

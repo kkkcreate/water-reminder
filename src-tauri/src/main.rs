@@ -11,7 +11,7 @@ use domain::*;
 use std::{fs, sync::Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::{TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
 };
 pub struct State {
@@ -25,6 +25,29 @@ pub struct State {
     auth_retry: bool,
 }
 impl State {
+    fn record_water(
+        &mut self,
+        amount: u32,
+        day: String,
+        expected_account: Option<Option<u64>>,
+    ) -> Result<(), String> {
+        // 账户校验和读写放在同一把状态锁内；登录后不能失败回退到本地记账。
+        if let Some(expected) = expected_account {
+            let current = self
+                .session
+                .as_ref()
+                .and_then(|session| session.user["id"].as_u64());
+            if expected != current {
+                return Err("账户已切换，请重新双击记录饮水".into());
+            }
+        }
+        if let Some(session) = &self.session {
+            self.store.data = session.load()?;
+        }
+        let mut data = self.store.data.clone();
+        data.add(amount, day)?;
+        self.commit(data)
+    }
     fn commit(&mut self, d: Data) -> Result<(), String> {
         d.validate()?;
         if let Some(session) = &self.session {
@@ -44,7 +67,6 @@ impl State {
     }
 }
 pub type Shared = Mutex<State>;
-struct QuickMenu([MenuItem<tauri::Wry>; 2]);
 fn snapshot(s: &State) -> serde_json::Value {
     let mut v = serde_json::to_value(&s.store.data).unwrap();
     let met = s.store.data.settings.stop_at_goal
@@ -68,14 +90,6 @@ fn snapshot(s: &State) -> serde_json::Value {
 fn publish(app: &tauri::AppHandle) {
     let s = app.state::<Shared>();
     let v = snapshot(&s.lock().unwrap());
-    if let Some(menu) = app.try_state::<QuickMenu>() {
-        for (index, item) in menu.0.iter().enumerate() {
-            let label = format!("记录 {} ml", v["settings"]["quickAmounts"][index]);
-            if item.text().ok().as_deref() != Some(&label) {
-                let _ = item.set_text(label);
-            }
-        }
-    }
     let _ = app.emit("state-changed", v);
 }
 fn close(app: &tauri::AppHandle) {
@@ -174,19 +188,7 @@ fn record_checked(
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
         cloud::restore_once(&mut s);
-        // 悬浮球等待保存时可能发生账户切换，必须在同一把锁内核对后再记账。
-        if let Some(expected) = expected_account {
-            let current_account = s
-                .session
-                .as_ref()
-                .and_then(|session| session.user["id"].as_u64());
-            if expected != current_account {
-                return Err("账户已切换，请重新双击记录饮水".into());
-            }
-        }
-        let mut d = s.store.data.clone();
-        d.add(amount, day)?;
-        s.commit(d)?;
+        s.record_water(amount, day, expected_account)?;
         if current {
             let m = s.store.data.settings.interval;
             s.clock.reset(m);
@@ -497,64 +499,27 @@ fn main() {
             updates::install_update
         ])
         .setup(move |app| {
-            let show = MenuItem::with_id(app, "show", "打开轻饮", true, None::<&str>)?;
-            let amounts = app
-                .state::<Shared>()
-                .lock()
-                .unwrap()
-                .store
-                .data
-                .settings
-                .quick_amounts
-                .clone();
-            let a = MenuItem::with_id(
-                app,
-                "quick0",
-                format!("记录 {} ml", amounts[0]),
-                true,
-                None::<&str>,
-            )?;
-            let b = MenuItem::with_id(
-                app,
-                "quick1",
-                format!("记录 {} ml", amounts[1]),
-                true,
-                None::<&str>,
-            )?;
             let quit = MenuItem::with_id(app, "quit", "退出轻饮", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &a, &b, &quit])?;
-            app.manage(QuickMenu([a, b]));
+            let menu = Menu::with_items(app, &[&quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("轻饮 · 记得喝水")
                 .menu(&menu)
-                .on_menu_event(|app, e| match e.id.as_ref() {
-                    "show" => show_main(app),
-                    "quit" => app.exit(0),
-                    "quick0" | "quick1" => {
-                        let app = app.clone();
-                        let index = if e.id.as_ref() == "quick0" { 0 } else { 1 };
-                        let amount = app
-                            .state::<Shared>()
-                            .lock()
-                            .unwrap()
-                            .store
-                            .data
-                            .settings
-                            .quick_amounts[index];
-                        std::thread::spawn(move || {
-                            if let Err(e) = record(&app, amount, None) {
-                                rfd::MessageDialog::new()
-                                    .set_title("记录失败")
-                                    .set_description(e)
-                                    .show();
-                            }
-                        });
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, e| {
+                    if e.id.as_ref() == "quit" {
+                        app.exit(0);
                     }
-                    _ => (),
                 })
                 .on_tray_icon_event(|tray, e| {
-                    if matches!(e, TrayIconEvent::DoubleClick { .. }) {
+                    if matches!(
+                        e,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
                         show_main(tray.app_handle());
                     }
                 })
