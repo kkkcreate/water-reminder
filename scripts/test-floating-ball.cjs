@@ -53,17 +53,18 @@ const assert=require('node:assert/strict');
   const sequence=await page.evaluate(()=>{
    let seed=25;const fish=new FishMotion(()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}),frames=[];
    let take=-1,before;
-   for(let i=0;i<20000&&frames.length<10;i++){
+   for(let i=0;i<20000&&frames.length<18;i++){
     const mode=fish.mode;fish.step(1/60,58);
-    if(mode==='burst'&&fish.mode==='jump'){frames.push(before);take=i;}
-    if(take>=0&&(i-take)%6===0)frames.push(JSON.parse(JSON.stringify(fish)));
+    if(take<0&&fish.mode==='burst'&&fish.noseExited){frames.push(before);take=i;}
+    if(take>=0&&(i-take)%8===0)frames.push(JSON.parse(JSON.stringify(fish)));
     before=JSON.parse(JSON.stringify(fish));
    }
-   const canvas=document.createElement('canvas');canvas.width=frames.length*144;canvas.height=166;
+   if(!frames.some(frame=>frame.mode==='dive'))throw new Error('预览必须包含重新入水');
+   const canvas=document.createElement('canvas');canvas.width=6*144;canvas.height=3*166;
    const ctx=canvas.getContext('2d');ctx.fillStyle='#f4f6f8';ctx.fillRect(0,0,canvas.width,canvas.height);
-   frames.forEach((frame,index)=>{ctx.save();ctx.translate(index*144+10,10);ctx.beginPath();ctx.arc(62,62,60,0,Math.PI*2);ctx.fillStyle='#e8f0ea';ctx.fill();ctx.clip();ctx.fillStyle='#78ad90';ctx.fillRect(0,58,124,70);FishMotion.prototype.draw.call(frame,ctx);ctx.restore();ctx.fillStyle='#304b38';ctx.font='12px sans-serif';ctx.fillText(frame.mode+' '+(index/10).toFixed(1)+'s',index*144+20,154);});
-   const detail=document.createElement('canvas');detail.width=950;detail.height=340;const dc=detail.getContext('2d');dc.fillStyle='#e8f0ea';dc.fillRect(0,0,950,340);
-   frames.forEach((frame,index)=>{const x=(index%5)*190,y=Math.floor(index/5)*170;dc.save();dc.translate(x+95,y+72);dc.scale(4,4);FishMotion.prototype.draw.call({...frame,x:0,y:0,ripples:[],drops:[]},dc);dc.restore();dc.fillStyle='#304b38';dc.font='14px sans-serif';dc.fillText(({burst:'水下发力',jump:'跃出与回落',dive:'入水跟随'})[frame.mode]+' · '+(index/10).toFixed(1)+'s',x+24,y+150);});
+   frames.forEach((frame,index)=>{ctx.save();ctx.translate((index%6)*144+10,Math.floor(index/6)*166+10);ctx.beginPath();ctx.arc(62,62,60,0,Math.PI*2);ctx.fillStyle='#e8f0ea';ctx.fill();ctx.clip();ctx.fillStyle='#78ad90';ctx.fillRect(0,58,124,70);FishMotion.prototype.draw.call(frame,ctx);ctx.restore();ctx.fillStyle='#304b38';ctx.font='12px sans-serif';ctx.fillText(frame.mode+' '+(index*8/60).toFixed(2)+'s',(index%6)*144+20,Math.floor(index/6)*166+154);});
+   const detail=document.createElement('canvas');detail.width=1140;detail.height=510;const dc=detail.getContext('2d');dc.fillStyle='#e8f0ea';dc.fillRect(0,0,1140,510);
+   frames.forEach((frame,index)=>{const x=(index%6)*190,y=Math.floor(index/6)*170;dc.save();dc.translate(x+95,y+72);dc.scale(4,4);FishMotion.prototype.draw.call({...frame,x:0,y:0,ripples:[],drops:[]},dc);dc.restore();dc.fillStyle='#304b38';dc.font='14px sans-serif';dc.fillText(({burst:'水下发力',jump:'跃出与回落',dive:'入水与展开',swim:'恢复巡游'})[frame.mode]+' · '+(index*8/60).toFixed(2)+'s',x+24,y+150);});
    return {sequence:canvas.toDataURL(),detail:detail.toDataURL()};
   });
   fs.writeFileSync(path.join(out,'fish-jump-sequence.png'),Buffer.from(sequence.sequence.split(',')[1],'base64'));
