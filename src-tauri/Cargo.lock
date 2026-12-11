@@ -2775,7 +2775,7 @@ dependencies = [
 
 [[package]]
 name = "qingyin"
-version = "3.9.9"
+version = "3.9.10"
 dependencies = [
  "chrono",
  "reqwest",
