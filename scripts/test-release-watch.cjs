@@ -40,15 +40,15 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   async function desktop(automatic){
    const page=await browser.newPage();await page.addInitScript(({automatic,installed})=>{
     const day=new Date().toLocaleDateString('sv-SE'),data={version:1,revision:0,settings:{goal:2000,interval:60,enabled:true,placement:'center',start:'08:00',end:'22:00',stopAtGoal:true,quickAmounts:[450,500]},records:[],goals:{},account:null,runtime:{}};
-    window.counts={checks:0,downloads:0,installs:0};window.latestVersion=installed;window.pushVersion=version=>{latestVersion=version;window.notification?.(version);};
+    window.counts={checks:0,downloads:0,installs:0};window.readyVersion='';window.checkedVersion='';window.downloadedVersions=[];window.installedVersions=[];window.holdDownload=false;window.checkFailure=false;window.latestVersion=installed;window.pushVersion=version=>{latestVersion=version;window.notification?.(version);};
     window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
      if(command==='get_state')return data;
      if(command==='cloud_action')return {github:false};
      if(command==='update_status')return {automatic,currentVersion:installed,ready:false};
      if(command==='watch_release'){if(args.version!==latestVersion)return latestVersion;return new Promise(resolve=>window.notification=resolve);}
-     if(command==='check_update'){counts.checks++;return {currentVersion:installed,available:true,ready:false,latest:{version:latestVersion,publishedAt:new Date().toISOString(),size:1000}};}
-     if(command==='download_update'){counts.downloads++;return;}
-     if(command==='install_update'){counts.installs++;return;}
+     if(command==='check_update'){counts.checks++;if(checkFailure)throw '测试网络故障';checkedVersion=latestVersion;if(readyVersion!==latestVersion)readyVersion='';return {currentVersion:installed,available:true,ready:readyVersion===latestVersion,latest:{version:latestVersion,publishedAt:new Date().toISOString(),size:1000}};}
+     if(command==='download_update'){counts.downloads++;const target=checkedVersion;downloadedVersions.push(target);if(holdDownload)await new Promise(resolve=>window.finishDownload=resolve);readyVersion=target;return;}
+     if(command==='install_update'){counts.installs++;installedVersions.push(readyVersion);return;}
      throw Error(command);
     }}};
    },{automatic,installed});
@@ -59,7 +59,16 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await enabled.waitForFunction(()=>releaseState.ready);assert.deepEqual(await enabled.evaluate(()=>counts),{checks:1,downloads:1,installs:0});
   assert.equal(await enabled.locator('#page-title').textContent(),'饮水趋势');assert.equal(await enabled.locator('#update-ready').textContent(),'重启并更新');
   await enabled.waitForTimeout(1200);await enabled.evaluate(version=>pushVersion(version),next);await enabled.waitForTimeout(100);assert.equal(await enabled.evaluate(()=>counts.checks),1);
-  await enabled.locator('#update-ready').click();assert.equal(await enabled.evaluate(()=>counts.installs),1);
+  await enabled.evaluate(version=>pushVersion(version),later);await enabled.waitForFunction(version=>releaseState.ready&&releaseState.latest.version===version,later);assert.deepEqual(await enabled.evaluate(()=>downloadedVersions),[next,later]);
+  await enabled.evaluate(version=>window.notification?.(version),next);await enabled.waitForTimeout(1200);assert.equal(await enabled.evaluate(()=>notifiedRelease),later,'较旧通知不能回退更新目标');
+  await enabled.evaluate(()=>checkRelease());assert.equal(await enabled.evaluate(()=>releaseState.ready),true);assert.equal(await enabled.evaluate(()=>counts.downloads),2,'再次检查同版本不能重复下载');
+  const newest=later.split('.').map(Number);newest[2]++;const finalVersion=newest.join('.');await enabled.evaluate(version=>{latestVersion=version;},finalVersion);
+  await enabled.locator('#update-ready').click();await enabled.waitForFunction(()=>counts.installs===1);assert.deepEqual(await enabled.evaluate(()=>installedVersions),[finalVersion],'安装前必须发现未通知的新版本');
+  const rapid=await desktop(true);await rapid.evaluate(version=>{holdDownload=true;pushVersion(version);},next);await rapid.waitForFunction(()=>typeof finishDownload==='function');
+  await rapid.evaluate(version=>pushVersion(version),later);await rapid.waitForTimeout(1100);await rapid.evaluate(version=>pushVersion(version),finalVersion);await rapid.waitForTimeout(1100);await rapid.evaluate(()=>{holdDownload=false;finishDownload();});
+  await rapid.waitForFunction(version=>releaseState.ready&&releaseState.latest.version===version,finalVersion);assert.deepEqual(await rapid.evaluate(()=>downloadedVersions),[next,finalVersion],'下载期间多个发布只接续最新版本');assert.equal(await rapid.evaluate(()=>counts.installs),0);
+  await rapid.evaluate(()=>{checkFailure=true;});await rapid.locator('#update-ready').click();await rapid.waitForFunction(()=>!installUpdateRunning&&!!releaseState.error);assert.equal(await rapid.evaluate(()=>counts.installs),0,'安装前检查失败不能安装旧包');
+
   const disabled=await desktop(false);await disabled.evaluate(version=>pushVersion(version),next);await disabled.waitForFunction(version=>document.querySelector('#update-ready').textContent.includes(version),next);
   assert.deepEqual(await disabled.evaluate(()=>counts),{checks:0,downloads:0,installs:0});
   await disabled.locator('#update-ready').click();await disabled.locator('#download-update').waitFor();assert.equal(await disabled.evaluate(()=>counts.checks),1);assert.equal(await disabled.evaluate(()=>counts.downloads),0);

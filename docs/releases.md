@@ -10,6 +10,8 @@
 
 3.9.3 起通过 `/api/releases/watch` 长轮询接收版本通知。服务端部署后网页会发现版本变化；桌面正式 Release 的服务端缓存最长两分钟，发现后立即通知客户端。客户端自动更新关闭时仅提示，不自动下载。网页只提示用户刷新，不强制重载；离线期间在恢复连接后补检查。旧版需先升级一次才能接收该通知。
 
+3.9.7 起已下载更新仍会继续检查新版本；连续发布时用最新版本替换旧待安装包，同版本检查保留已验证的包，不重复下载。点击「重启并更新」会再次核对最新版本，必要时先下载最新包，再安装一次。旧客户端需先升级到 3.9.7 才具备此行为。
+
 发布前同步修改 `src/index.html` 的 `qingyin-version`、服务端 `internal/api/release_watch.go` 的 `applicationVersion`、`package.json`、`package-lock.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 的版本，运行测试并构建。Tauri 更新公钥存于 `src-tauri/tauri.conf.json`；私钥必须保存在仓库外，备份到安全位置，不能提交至开源仓库或上传为 Release 附件。丢失或更换私钥会导致旧客户端无法验证后续更新。
 
 ```powershell

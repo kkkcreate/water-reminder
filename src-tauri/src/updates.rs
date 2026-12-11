@@ -226,10 +226,15 @@ pub async fn check_update(
         }
     }
     let available = update.is_some();
+    // 同版本检查保留已验证的安装包；更新版本替换旧包，避免逐个版本安装。
+    let mut downloaded = state.ready.lock().unwrap();
+    let ready = available && downloaded.as_ref().is_some_and(|(item, _)| item.version == version);
+    if !ready {
+        *downloaded = None;
+    }
     *state.pending.lock().unwrap() = update;
-    *state.ready.lock().unwrap() = None;
     Ok(
-        json!({"currentVersion":app.package_info().version.to_string(),"latest":latest,"available":available,"ready":false}),
+        json!({"currentVersion":app.package_info().version.to_string(),"latest":latest,"available":available,"ready":ready}),
     )
 }
 #[tauri::command]

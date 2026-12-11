@@ -18,7 +18,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
      if(command==='cloud_action')return args.action==='providers'?{github:false}:data;
      if(command==='update_status')return {automatic:localStorage.getItem('auto-update-test')==='true',currentVersion:'3.4.0',ready,busy:false};
      if(command==='set_automatic_updates'){if(window.saveFailure)throw '设置写入失败';window.counts.saves++;localStorage.setItem('auto-update-test',String(args.enabled));return args.enabled;}
-     if(command==='check_update'){window.counts.checks++;if(window.checkFailure)throw '测试网络故障';return {currentVersion:'3.4.0',available:true,ready:false,latest:{version:'3.4.1',publishedAt:'2026-12-10T00:00:00Z',notes:'测试更新',url:'https://github.com/kkkcreate/water-reminder/releases/download/v3.4.1/qingyin-3.4.1-windows-x64.msi',size:1000}};}
+     if(command==='check_update'){window.counts.checks++;if(window.checkFailure)throw '测试网络故障';return {currentVersion:'3.4.0',available:true,ready,latest:{version:'3.4.1',publishedAt:'2026-12-10T00:00:00Z',notes:'测试更新',url:'https://github.com/kkkcreate/water-reminder/releases/download/v3.4.1/qingyin-3.4.1-windows-x64.msi',size:1000}};}
      if(command==='download_update'){window.counts.downloads++;ready=true;return;}
      if(command==='install_update'){window.counts.installs++;return;}
      if(command==='save_settings'){data.settings=args.value;return data;}

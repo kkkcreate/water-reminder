@@ -43,13 +43,13 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await page.reload();await page.locator('[name="username"]').waitFor();assert.equal(await page.locator('#github-auth,#github-login,.auth-divider').count(),0,'刷新注册页后仍不显示 GitHub');assert.equal(await page.locator('#auth-form [name=password]').getAttribute('type'),'password');assert.equal(await page.locator('#auth-form [name=confirmPassword]').getAttribute('type'),'password');await page.locator('[data-auth-mode="login"]').click();await page.locator('#github-login').waitFor();await page.locator('[data-auth-mode="reset_password"]').click();assert.equal(await page.locator('#github-auth').count(),0);await page.locator('[data-auth-mode="login"]').click();assert.equal(await page.locator('input[name="rememberMe"]').isChecked(),true);
   const native=await browser.newPage({viewport:{width:1240,height:860}});native.on('pageerror',e=>errors.push(e.message));
   await native.addInitScript(({data,latest})=>{
-   let installed=0,failed=false,polls=0;window.testInstalled=()=>installed;window.testFail=value=>failed=value;
+   let installed=0,failed=false,polls=0,ready=false;window.testInstalled=()=>installed;window.testFail=value=>failed=value;
    window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
     if(command==='get_state')return structuredClone(data);
     if(command==='cloud_action'){if(args.action==='providers')return {github:true};if(args.action==='github_start')return {pending:true};if(args.action==='github_finish'){polls++;if(polls<2)return {pending:true};return {...data,account:{user:{id:3,nickname:'GitHub用户',email:'',githubLogin:'octocat'}},localRecords:0};}if(args.action==='migration_preview')return {...data,account:{user:{id:3,nickname:'GitHub用户',email:'',githubLogin:'octocat'}},localRecords:0};return data;}
     if(command==='update_status')return {currentVersion:'3.3.0'};
-    if(command==='check_update')return {currentVersion:'3.3.0',latest,available:true};
-    if(command==='download_update'){if(failed)throw '签名校验失败';return;}
+    if(command==='check_update')return {currentVersion:'3.3.0',latest,available:true,ready};
+    if(command==='download_update'){if(failed)throw '签名校验失败';ready=true;return;}
     if(command==='install_update'){installed++;return;}
     throw Error(command);
    }}};
