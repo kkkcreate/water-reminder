@@ -495,6 +495,7 @@ fn main() {
             updates::acknowledge_update,
             updates::set_automatic_updates,
             updates::check_update,
+            updates::watch_release,
             updates::download_update,
             updates::install_update
         ])

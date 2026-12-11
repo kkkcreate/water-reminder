@@ -12,6 +12,9 @@ async function copy(from,to){
     if(entry.isDirectory())await copy(a,b);else await copyFile(a,b);
   }
 }
+const {version}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
+const index=await readFile(path.join(source,'index.html'),'utf8');
+if(!index.includes(`<meta name="qingyin-version" content="${version}">`))throw new Error('网页内置版本必须与发布版本一致。');
 await copy(source,destination);
 // 网页资源使用内容摘要，更新后避免命中旧版本的 CDN 缓存。
 for (const name of ['index.html','reminder.html','admin.html']) {

@@ -145,6 +145,41 @@ pub fn update_status(
     )
 }
 #[tauri::command]
+pub async fn watch_release(
+    app: tauri::AppHandle,
+    version: String,
+) -> Result<Option<String>, String> {
+    semver::Version::parse(&version).map_err(|_| "版本格式无效")?;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(28))
+        .connect_timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "无法创建版本通知连接")?;
+    let mut url = reqwest::Url::parse(&format!("{}/api/releases/watch", server(&app)?))
+        .map_err(|_| "版本通知地址无效")?;
+    url.query_pairs_mut()
+        .append_pair("platform", "desktop")
+        .append_pair("version", &version);
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| "版本通知连接中断")?;
+    if response.status() == reqwest::StatusCode::NO_CONTENT {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err("版本通知暂不可用".into());
+    }
+    let data: Value = response.json().await.map_err(|_| "版本通知格式无效")?;
+    let version = data["version"].as_str().ok_or("版本通知缺少版本号")?;
+    semver::Version::parse(version).map_err(|_| "版本通知格式无效")?;
+    Ok(Some(version.into()))
+}
+
+#[tauri::command]
 pub async fn check_update(
     app: tauri::AppHandle,
     state: tauri::State<'_, Updates>,
