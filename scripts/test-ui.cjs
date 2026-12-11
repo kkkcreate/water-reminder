@@ -54,6 +54,19 @@ const assert=require('node:assert/strict');
   await page.locator('nav [data-page=leaderboard]').click();await page.waitForSelector('.ranking-table');assert.match(await page.locator('.ranking-table').textContent(),/1.5 L/);assert.match(await page.locator('.ranking-table').textContent(),/450 ml/);assert.equal(await page.locator('.ranking-table img.avatar').count(),1);
   await page.screenshot({path:path.join(out,'ranking.png'),fullPage:true});
   for(const name of ['calendar','stats']){await page.locator('nav [data-page='+name+']').click();assert.ok(await page.locator('#content').textContent());}
+  assert.equal(await page.locator('#web-account').isVisible(),false);
+  await page.evaluate(()=>{water.desktop=false;page='today';render();});
+  await page.locator('#web-account img').waitFor();assert.equal(await page.locator('#web-account').getAttribute('aria-label'),'测试用户的账户与同步');
+  await page.locator('#web-account').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('#page-title').textContent(),'账户与同步');
+  await page.setViewportSize({width:390,height:844});await page.locator('nav [data-page=today]').click();
+  const box=await page.locator('#web-account').boundingBox(),title=await page.locator('#page-title').boundingBox();assert.ok(Math.abs(box.y-title.y)<15);assert.ok(box.x>300);
+  await page.screenshot({path:path.join(out,'web-header-avatar.png'),fullPage:true});
+  await page.evaluate(()=>{fixture.account.user.avatar='data:image/png;base64,AAAA';state=structuredClone(fixture);render();});
+  await page.locator('#web-account span.avatar').waitFor();assert.equal(await page.locator('#web-account .avatar').textContent(),'测');
+  await page.evaluate(()=>{fixture.account=null;state=structuredClone(fixture);render();});await page.locator('#web-account svg').waitFor();assert.equal(await page.locator('#web-account').getAttribute('aria-label'),'登录或注册');
+  await page.screenshot({path:path.join(out,'web-header-guest.png'),fullPage:true});
+  await page.locator('#web-account').click();await page.locator('#auth-form').waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);console.log('界面验证通过：倒计时边界、连续自动保存、快捷记录、待迁移记录归零、头像上传与排行榜单位。');
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
