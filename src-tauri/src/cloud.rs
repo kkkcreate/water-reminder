@@ -4,6 +4,35 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tauri::Manager;
 
+#[derive(Default)]
+pub struct GithubPending(std::sync::Mutex<Option<GithubFlow>>);
+struct GithubFlow {
+    flow: String,
+    secret: String,
+    base: String,
+    remember: bool,
+    bind_user: Option<u64>,
+    started: std::time::Instant,
+}
+fn open_browser(url: &str) -> Result<(), String> {
+    let target: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+    let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+    let result = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if result as isize <= 32 {
+        Err("无法打开默认浏览器，请检查系统设置".into())
+    } else {
+        Ok(())
+    }
+}
 pub struct Session {
     pub base: String,
     pub user: Value,
@@ -13,6 +42,7 @@ pub struct Session {
 }
 impl Session {
     fn new(base: &str) -> Result<Self, String> {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let base = crate::config::normalize_server_url(base)?;
         let mut builder = Client::builder()
             .timeout(Duration::from_secs(25))
@@ -183,17 +213,169 @@ pub fn restore_once(s: &mut State) {
     }
 }
 
+fn adopt_session(
+    s: &mut State,
+    mut session: Session,
+    auth: Value,
+    remember: bool,
+) -> Result<Value, String> {
+    session.token = auth["token"].as_str().ok_or("会话无效")?.to_string();
+    session.user = auth["user"].clone();
+    let data = session.load()?;
+    let file = s.store.file.with_file_name("session.bin");
+    let saved = if remember {
+        (|| {
+            if auth["remembered"].as_bool() != Some(true) {
+                return Err("服务器尚不支持 30 天免登录，请先更新服务端".into());
+            }
+            let expiry = chrono::DateTime::parse_from_rfc3339(
+                auth["expiresAt"].as_str().ok_or("登录有效期缺失")?,
+            )
+            .map_err(|_| "登录有效期无效")?
+            .timestamp();
+            session_store::save(
+                &file,
+                &session_store::SavedSession {
+                    server: session.base.clone(),
+                    token: session.token.clone(),
+                    expires_at: expiry,
+                },
+            )
+        })()
+    } else {
+        session_store::clear(&file)
+    };
+    if let Err(error) = saved {
+        let _ = session.request("POST", "/api/auth/logout", Some(&json!({})));
+        return Err(error);
+    }
+    session.remembered = remember;
+    s.local_data = Some(s.store.data.clone());
+    s.store.data = data;
+    s.session = Some(session);
+    s.restore_checked = true;
+    s.auth_notice.clear();
+    s.auth_retry = false;
+    let m = s.store.data.settings.interval;
+    s.clock.reset(m);
+    Ok(snapshot(s))
+}
+
 pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Value, String> {
     let shared = app.state::<Shared>();
     let mut s = shared.lock().unwrap();
     let result = match action {
+        "providers" => {
+            let base =
+                crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
+            Session::new(&base)?.request("GET", "/api/auth/providers", None)?
+        }
+        "github_start" => {
+            let base =
+                crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
+            if !base.starts_with("https://") {
+                return Err("GitHub 登录需要 HTTPS 连接".into());
+            }
+            let bind = value["bind"].as_bool().unwrap_or(false);
+            if !bind && s.session.is_some() {
+                return Err("请先退出当前账户".into());
+            }
+            let guest = Session::new(&base)?;
+            let session = if bind {
+                s.session.as_ref().ok_or("请先登录")?
+            } else {
+                &guest
+            };
+            let secret = format!(
+                "{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            );
+            let remember = value["rememberMe"].as_bool().unwrap_or(true);
+            let result = session.request(
+                "POST",
+                "/api/auth/github/start",
+                Some(&json!({"desktop":true,"secret":secret,"rememberMe":remember,"bind":bind,"verify":value["verify"].as_bool().unwrap_or(false)})),
+            )?;
+            let flow = result["flow"].as_str().ok_or("登录请求无效")?;
+            let url = result["url"].as_str().ok_or("登录地址无效")?;
+            if flow.len() != 64
+                || !flow.bytes().all(|c| c.is_ascii_hexdigit())
+                || url != format!("{base}/api/auth/github/launch?flow={flow}")
+            {
+                return Err("登录地址无效".into());
+            }
+            open_browser(url)?;
+            *app.state::<GithubPending>().0.lock().unwrap() = Some(GithubFlow {
+                flow: flow.into(),
+                secret,
+                base,
+                remember,
+                bind_user: if bind {
+                    s.session.as_ref().unwrap().user["id"].as_u64()
+                } else {
+                    None
+                },
+                started: std::time::Instant::now(),
+            });
+            json!({"pending":true})
+        }
+        "github_cancel" => {
+            *app.state::<GithubPending>().0.lock().unwrap() = None;
+            json!({"ok":true})
+        }
+        "github_finish" => {
+            let pending = app.state::<GithubPending>();
+            let mut guard = pending.0.lock().unwrap();
+            let flow = guard.as_ref().ok_or("请重新发起 GitHub 登录")?;
+            let base =
+                crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
+            if flow.base != base || flow.started.elapsed() > Duration::from_secs(600) {
+                *guard = None;
+                return Err("登录已过期，请重试".into());
+            }
+            if flow.bind_user
+                != s.session
+                    .as_ref()
+                    .and_then(|session| session.user["id"].as_u64())
+            {
+                *guard = None;
+                return Err("账户已变更，请重新发起授权".into());
+            }
+            let session = Session::new(&flow.base)?;
+            let auth = session.request(
+                "POST",
+                "/api/auth/github/finish",
+                Some(&json!({"flow":flow.flow,"secret":flow.secret})),
+            )?;
+            if auth["pending"] == true {
+                return Ok(auth);
+            }
+            let remember = flow.remember;
+            let binding = flow.bind_user.is_some();
+            *guard = None;
+            if binding {
+                if auth["verified"] == true {
+                    return Ok(auth);
+                }
+                if auth["linked"] != true {
+                    return Err("GitHub 绑定未完成".into());
+                }
+                let session = s.session.as_mut().ok_or("请先登录")?;
+                session.user = session.request("GET", "/api/me", None)?;
+                snapshot(&s)
+            } else {
+                adopt_session(&mut s, session, auth, remember)?
+            }
+        }
+
         "login" | "register" => {
             if s.session.is_some() {
                 return Err("请先退出当前账户".into());
             }
             let base =
                 crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
-            let mut session = Session::new(&base)?;
+            let session = Session::new(&base)?;
             let remember = action == "login" && value["rememberMe"].as_bool().unwrap_or(false);
             if remember
                 && session.request("GET", "/api/health", None)?["rememberLoginDays"].as_u64()
@@ -201,52 +383,13 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             {
                 return Err("请先更新服务器以支持 30 天免登录，或取消勾选后登录".into());
             }
-            let mut credentials = json!({"email":value["email"],"password":value["password"],"nickname":value["nickname"].as_str().unwrap_or(""),"code":value["code"].as_str().unwrap_or("")});
+            let mut credentials = json!({"email":value["email"],"password":value["password"],"username":value["username"].as_str().unwrap_or(""),"nickname":value["nickname"].as_str().unwrap_or(""),"code":value["code"].as_str().unwrap_or("")});
             if remember {
                 credentials["rememberMe"] = json!(true);
             }
             let auth =
                 session.request("POST", &format!("/api/auth/{action}"), Some(&credentials))?;
-            session.token = auth["token"].as_str().ok_or("会话无效")?.to_string();
-            session.user = auth["user"].clone();
-            let data = session.load()?;
-            let file = s.store.file.with_file_name("session.bin");
-            let saved = if remember {
-                (|| {
-                    if auth["remembered"].as_bool() != Some(true) {
-                        return Err("服务器尚不支持 30 天免登录，请先更新服务端".into());
-                    }
-                    let expiry = chrono::DateTime::parse_from_rfc3339(
-                        auth["expiresAt"].as_str().ok_or("登录有效期缺失")?,
-                    )
-                    .map_err(|_| "登录有效期无效")?
-                    .timestamp();
-                    session_store::save(
-                        &file,
-                        &session_store::SavedSession {
-                            server: session.base.clone(),
-                            token: session.token.clone(),
-                            expires_at: expiry,
-                        },
-                    )
-                })()
-            } else {
-                session_store::clear(&file)
-            };
-            if let Err(error) = saved {
-                let _ = session.request("POST", "/api/auth/logout", Some(&json!({})));
-                return Err(error);
-            }
-            session.remembered = remember;
-            s.local_data = Some(s.store.data.clone());
-            s.store.data = data;
-            s.session = Some(session);
-            s.restore_checked = true;
-            s.auth_notice.clear();
-            s.auth_retry = false;
-            let m = s.store.data.settings.interval;
-            s.clock.reset(m);
-            snapshot(&s)
+            adopt_session(&mut s, session, auth, remember)?
         }
         "send_code" | "reset_password" => {
             let base =
@@ -311,7 +454,9 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             snapshot(&s)
         }
         "leaderboard" => {
-            let session = s.session.as_ref().ok_or("请先登录")?;
+            let base =
+                crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
+            let session = Session::new(&base)?;
             let period = value["period"].as_str().unwrap_or("day");
             if !["day", "week", "month", "year"].contains(&period) {
                 return Err("周期无效".into());
@@ -323,10 +468,53 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
                 None,
             )?
         }
+        "avatar" => {
+            let session = s.session.as_mut().ok_or("请先登录")?;
+            session.user = session.request("PUT", "/api/me/avatar", Some(&value))?;
+            snapshot(&s)
+        }
+        "account_code" | "account_verify" => {
+            let session = s.session.as_ref().ok_or("请先登录")?;
+            let path = if action == "account_code" {
+                "/api/me/email-code"
+            } else {
+                "/api/me/verify"
+            };
+            session.request("POST", path, Some(&value))?
+        }
+        "account_action" => {
+            let session = s.session.as_mut().ok_or("请先登录")?;
+            let result = session.request("POST", "/api/me/account", Some(&value))?;
+            if result["deleted"] == true {
+                s.session = None;
+                s.local_data = None;
+                s.store.data = Data::fresh();
+                s.auth_notice.clear();
+                s.auth_retry = false;
+                s.restore_checked = true;
+                session_store::clear(&s.store.file.with_file_name("session.bin"))?;
+                s.store.save(&s.store.data)?;
+                // 再次保存空数据，使应用自动备份中也不保留注销前记录。
+                s.store.save(&s.store.data)?;
+                *app.state::<GithubPending>().0.lock().unwrap() = None;
+                let interval = s.store.data.settings.interval;
+                s.clock.reset(interval);
+            } else {
+                session.user = result;
+            }
+            snapshot(&s)
+        }
+        "migration_preview" => {
+            let session = s.session.as_ref().ok_or("请先登录")?;
+            s.store.data = session.load()?;
+            snapshot(&s)
+        }
         "migrate_local" => {
             let session = s.session.as_ref().ok_or("请先登录")?;
-            let local = s.local_data.as_ref().ok_or("本地数据不可用")?;
-            let v = serde_json::to_value(local).map_err(|e| e.to_string())?;
+            let current = session.load()?;
+            let mut local = s.local_data.as_ref().ok_or("本地数据不可用")?.clone();
+            local.records = local.pending_records(&current);
+            let v = serde_json::to_value(&local).map_err(|e| e.to_string())?;
             let reply = session.request("POST", "/api/migrations/local", Some(&v))?;
             let mut d: Data =
                 serde_json::from_value(reply["data"].clone()).map_err(|e| e.to_string())?;
@@ -339,7 +527,7 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
     drop(s);
     if matches!(
         action,
-        "login" | "register" | "logout" | "migrate_local" | "restore"
+        "login" | "register" | "logout" | "migrate_local" | "restore" | "account_action"
     ) {
         crate::close(app);
     }
@@ -417,6 +605,58 @@ mod tests {
             bodies
         });
         (base, thread)
+    }
+
+    #[test]
+    fn floating_records_use_latest_server_state_and_never_fall_back_to_local() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut store = Store::load(dir.clone()).unwrap();
+        let mut local = store.data.clone();
+        local.add(100, today()).unwrap();
+        store.commit(local.clone()).unwrap();
+        let mut remote = Data::fresh();
+        remote.add(450, today()).unwrap();
+        remote.revision = 8;
+        let mut saved = remote.clone();
+        saved.add(275, today()).unwrap();
+        saved.revision = 9;
+        let (base, thread) = server(vec![
+            (200, serde_json::to_value(&remote).unwrap()),
+            (200, serde_json::to_value(&saved).unwrap()),
+            (500, json!({"error":"服务暂不可用"})),
+        ]);
+        let mut session = Session::new(&base).unwrap();
+        session.user = json!({"id":7});
+        let clock = Clock::new(&store.data.settings);
+        let mut state = State {
+            store,
+            clock,
+            display: String::new(),
+            session: Some(session),
+            local_data: Some(local.clone()),
+            restore_checked: true,
+            auth_notice: String::new(),
+            auth_retry: false,
+        };
+        assert!(state.record_water(275, today(), Some(Some(8))).is_err());
+        state.record_water(275, today(), Some(Some(7))).unwrap();
+        assert_eq!(state.store.data.total(&today()), 725);
+        assert_eq!(state.store.data.revision, 9);
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 100);
+        assert!(state.record_water(275, today(), Some(Some(7))).is_err());
+        assert_eq!(state.store.data.total(&today()), 725);
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 100);
+        let bodies = thread.join().unwrap();
+        assert!(bodies[0].is_null());
+        let written: Data = serde_json::from_value(bodies[1].clone()).unwrap();
+        assert_eq!(written.revision, 8);
+        assert_eq!(written.total(&today()), 725);
+        assert_eq!(written.records.len(), 2);
+        state.session = None;
+        state.store.data = local;
+        state.record_water(275, today(), Some(None)).unwrap();
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 375);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

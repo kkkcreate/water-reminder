@@ -1,9 +1,11 @@
 function authPage() {
-  const registering=authMode==='register',resetting=authMode==='reset_password';
-  return `<section class="card account-card"><h2>${resetting?'通过邮箱找回密码':'让每一杯水，在不同设备间同步'}</h2><p>${window.water.desktop?'当前使用本地模式，原来的记录仍保存在此设备。':'注册或登录后，即可记录饮水、查看日历与排行榜。'}</p>${state.runtime.authNotice?`<div class="notice" role="status">${esc(state.runtime.authNotice)}${state.runtime.authRetry?'<button type="button" class="secondary" id="retry-login">重新连接</button>':''}</div>`:''}<div class="tabs auth-tabs">${[['login','登录'],['register','注册'],['reset_password','忘记密码']].map(([k,n])=>`<button data-auth-mode="${k}" class="${authMode===k?'active':''}">${n}</button>`).join('')}</div><form id="auth-form" class="account-form"><label>邮箱<input name="email" type="email" autocomplete="username" maxlength="254" required></label>${authMode!=='login'?'<label>邮箱验证码<div class="inline"><input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6 位验证码" required><button class="secondary" type="button" id="send-email-code">发送验证码</button></div></label>':''}<label>${resetting?'新密码':'密码'}<input name="password" type="password" autocomplete="${authMode==='login'?'current-password':'new-password'}" minlength="12" maxlength="72" placeholder="至少 12 个字符，最多 72 字节" required></label>${authMode!=='login'?'<label>确认密码<input name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></label>':''}${registering?'<label>昵称<input name="nickname" maxlength="40" autocomplete="nickname" placeholder="排行榜展示的名字" required></label>':''}<button type="submit" class="primary">${registering?'验证邮箱并注册':resetting?'重设密码':'登录'}</button>${authMode==='login'?'<label class="remember-login"><input type="checkbox" name="rememberMe" checked><span>30 天免登录</span></label>':''}<p class="muted">${resetting?'密码重设成功后，所有设备上的原登录会话都会失效。':'云端记录会参与排行榜，仅展示昵称和饮水量。请按自身需要饮水，不必为了排名增加饮水。'}</p><p id="auth-error" role="status"></p></form></section>`;
+ const registering=authMode==='register',resetting=authMode==='reset_password';
+ return `<div class="auth-shell"><section class="card account-card auth-card"><div class="auth-heading"><img src="assets/logo.png" width="44" height="44" alt="轻饮"><h2>${resetting?'找回密码':registering?'创建轻饮账户':'登录轻饮'}</h2></div>${state.runtime.authNotice?`<div class="notice" role="status">${esc(state.runtime.authNotice)}${state.runtime.authRetry?'<button type="button" class="text-button" id="retry-login">重新连接</button>':''}</div>`:''}${!resetting?'<div id="github-auth"></div>':''}<form id="auth-form" class="account-form"><label>${authMode==='login'?'用户名或邮箱':'邮箱'}<input name="email" type="${authMode==='login'?'text':'email'}" autocomplete="username" maxlength="254" required></label>${authMode!=='login'?'<label>邮箱验证码<div class="inline"><input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6 位验证码" required><button class="secondary" type="button" id="send-email-code">发送验证码</button></div></label>':''}<label>${resetting?'新密码':'密码'}<input name="password" type="password" autocomplete="${authMode==='login'?'current-password':'new-password'}" minlength="12" maxlength="72" ${authMode!=='login'?'placeholder="至少 12 个字符"':''} required></label>${authMode!=='login'?'<label>确认密码<input name="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></label>':''}${registering?'<label>用户名<input name="username" minlength="3" maxlength="32" pattern="[a-zA-Z0-9_][a-zA-Z0-9_.\\-]{2,31}" autocomplete="username" required></label><label>昵称<input name="nickname" maxlength="40" autocomplete="nickname" required></label>':''}${authMode==='login'?'<div class="auth-options"><label class="remember-login"><input type="checkbox" name="rememberMe" checked><span>30 天免登录</span></label><button type="button" class="text-button" data-auth-mode="reset_password">忘记密码？</button></div>':''}<p id="auth-error" role="status"></p><button type="submit" class="primary wide">${registering?'注册':resetting?'重设密码':'登录'}</button></form><div class="auth-footer">${registering||resetting?'<button type="button" class="text-button" data-auth-mode="login">返回登录</button>':'<span>还没有账户？</span><button type="button" class="text-button" data-auth-mode="register">注册</button>'}</div></section></div>`;
 }
+
 function bindAuth() {
-  document.querySelectorAll('[data-auth-mode]').forEach(b=>b.onclick=()=>{authMode=b.dataset.authMode;render();});
+  bindGithub();
+  document.querySelectorAll('[data-auth-mode]').forEach(b=>b.onclick=()=>{authMode=b.dataset.authMode;syncPageUrl(true);render();});
   if($('retry-login'))$('retry-login').onclick=()=>run(async()=>{state=await window.water.cloud('restore');render();});
   const form=$('auth-form');if(!form)return;
   if($('send-email-code'))$('send-email-code').onclick=async e=>{
@@ -13,7 +15,7 @@ function bindAuth() {
     button.disabled=true;$('auth-error').textContent='正在发送验证码…';
     try{
       const result=await window.water.cloud('send_code',value);
-      $('auth-error').textContent=result.message;let remaining=60;button.textContent=`${remaining} 秒后重发`;
+      $('auth-error').textContent='';let remaining=60;button.textContent=`${remaining} 秒后重发`;
       const timer=setInterval(()=>{if(!button.isConnected){clearInterval(timer);return;}remaining--;button.textContent=remaining?`${remaining} 秒后重发`:'发送验证码';if(!remaining){button.disabled=false;clearInterval(timer);}},1000);
     }catch(error){if($('auth-error'))$('auth-error').textContent=error.message||String(error);button.disabled=false;}
   };
@@ -24,8 +26,8 @@ function bindAuth() {
     form.querySelector('[type=submit]').disabled=true;$('auth-error').textContent='正在处理…';
     try{
       const result=await window.water.cloud(action,value);
-      if(action==='reset_password'){authMode='login';render();$('auth-error').textContent=result.message;}
-      else{state=result;render();toast('邮箱已绑定，已登录云端账户');}
+      if(action==='reset_password'){authMode='login';syncPageUrl(true);render();$('auth-error').textContent=result.message;}
+      else{state=result;render();}
     }catch(error){if($('auth-error'))$('auth-error').textContent=error.message||String(error);}
     finally{form.querySelector('[type=submit]').disabled=false;}
   };

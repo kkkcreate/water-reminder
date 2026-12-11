@@ -1,14 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod ball_bounds;
 mod cloud;
 mod config;
 mod domain;
+mod floating_ball;
 mod platform;
 mod session_store;
+mod updates;
 use domain::*;
 use std::{fs, sync::Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::{TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
 };
 pub struct State {
@@ -22,6 +25,29 @@ pub struct State {
     auth_retry: bool,
 }
 impl State {
+    fn record_water(
+        &mut self,
+        amount: u32,
+        day: String,
+        expected_account: Option<Option<u64>>,
+    ) -> Result<(), String> {
+        // 账户校验和读写放在同一把状态锁内；登录后不能失败回退到本地记账。
+        if let Some(expected) = expected_account {
+            let current = self
+                .session
+                .as_ref()
+                .and_then(|session| session.user["id"].as_u64());
+            if expected != current {
+                return Err("账户已切换，请重新双击记录饮水".into());
+            }
+        }
+        if let Some(session) = &self.session {
+            self.store.data = session.load()?;
+        }
+        let mut data = self.store.data.clone();
+        data.add(amount, day)?;
+        self.commit(data)
+    }
     fn commit(&mut self, d: Data) -> Result<(), String> {
         d.validate()?;
         if let Some(session) = &self.session {
@@ -52,8 +78,11 @@ fn snapshot(s: &State) -> serde_json::Value {
         .as_ref()
         .map(|c| serde_json::json!({"server":c.base,"user":c.user,"remembered":c.remembered}))
         .unwrap_or(serde_json::Value::Null);
-    v["localRecords"] =
-        serde_json::json!(s.local_data.as_ref().unwrap_or(&s.store.data).records.len());
+    v["localRecords"] = serde_json::json!(s
+        .local_data
+        .as_ref()
+        .map(|local| local.pending_records(&s.store.data).len())
+        .unwrap_or(0));
     v["runtime"]["authNotice"] = serde_json::json!(s.auth_notice);
     v["runtime"]["authRetry"] = serde_json::json!(s.auth_retry);
     v
@@ -145,15 +174,21 @@ fn record(
     amount: u32,
     day: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    record_checked(app, amount, day, None)
+}
+fn record_checked(
+    app: &tauri::AppHandle,
+    amount: u32,
+    day: Option<String>,
+    expected_account: Option<Option<u64>>,
+) -> Result<serde_json::Value, String> {
     let day = day.unwrap_or_else(today);
     let current = day == today();
     {
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
         cloud::restore_once(&mut s);
-        let mut d = s.store.data.clone();
-        d.add(amount, day)?;
-        s.commit(d)?;
+        s.record_water(amount, day, expected_account)?;
         if current {
             let m = s.store.data.settings.interval;
             s.clock.reset(m);
@@ -192,15 +227,27 @@ fn save_settings_sync(app: tauri::AppHandle, value: Settings) -> Result<serde_js
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
         let old = s.store.data.settings.auto_start;
-        platform::autostart(value.auto_start)?;
+        if old != value.auto_start {
+            platform::autostart(value.auto_start)?;
+        }
         let mut d = s.store.data.clone();
-        d.goals.insert(today(), value.goal);
+        let reset = d.settings.interval != value.interval
+            || d.settings.start != value.start
+            || d.settings.end != value.end
+            || d.settings.enabled != value.enabled;
+        if d.settings.goal != value.goal {
+            d.goals.insert(today(), value.goal);
+        }
         d.settings = value.clone();
         if let Err(e) = s.commit(d) {
-            let _ = platform::autostart(old);
+            if old != value.auto_start {
+                let _ = platform::autostart(old);
+            }
             return Err(e);
         }
-        s.clock.reset(value.interval);
+        if reset {
+            s.clock.reset(value.interval);
+        }
     }
     close(&app);
     publish(&app);
@@ -310,6 +357,21 @@ fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
     if !std::env::args().any(|a| a == "--smoke-test") {
         return;
     }
+    let bounds_error = app
+        .get_webview_window("floating-ball")
+        .and_then(|window| ball_bounds::smoke_check(&window).err());
+    let ok = ok && bounds_error.is_none();
+    let message = bounds_error.unwrap_or(message);
+    let expected_visible = std::env::args().any(|arg| arg == "--expect-update-visible");
+    let visible = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    let ok = ok && (!expected_visible || visible);
+    let message = if expected_visible && !visible {
+        "更新后主窗口未打开".to_string()
+    } else {
+        message
+    };
     let _ = fs::write(
         std::env::temp_dir().join("qingyin-rust-smoke/ui-result.json"),
         serde_json::json!({"ok":ok,"message":message}).to_string(),
@@ -325,6 +387,18 @@ async fn add_water(
     tauri::async_runtime::spawn_blocking(move || add_water_sync(app, amount, day))
         .await
         .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn add_floating_ball_water(
+    app: tauri::AppHandle,
+    expected_account: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let amount = floating_ball::floating_ball_amount(app.state());
+        record_checked(&app, amount, None, Some(expected_account))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn remove_water(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, String> {
@@ -387,6 +461,9 @@ fn main() {
         }))
     };
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
+        .manage(cloud::GithubPending::default())
         .manage(Mutex::new(State {
             store,
             clock,
@@ -398,6 +475,11 @@ fn main() {
             auth_retry: false,
         }))
         .invoke_handler(tauri::generate_handler![
+            floating_ball::floating_ball_status,
+            floating_ball::set_floating_ball,
+            floating_ball::floating_ball_amount,
+            floating_ball::set_floating_ball_amount,
+            add_floating_ball_water,
             get_state,
             add_water,
             remove_water,
@@ -408,37 +490,37 @@ fn main() {
             export_data,
             import_data,
             smoke_result,
-            cloud::cloud_action
+            cloud::cloud_action,
+            updates::update_status,
+            updates::acknowledge_update,
+            updates::set_automatic_updates,
+            updates::check_update,
+            updates::watch_release,
+            updates::download_update,
+            updates::install_update
         ])
         .setup(move |app| {
-            let show = MenuItem::with_id(app, "show", "打开轻饮", true, None::<&str>)?;
-            let a = MenuItem::with_id(app, "450", "记录 450 ml", true, None::<&str>)?;
-            let b = MenuItem::with_id(app, "500", "记录 500 ml", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出轻饮", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &a, &b, &quit])?;
+            let menu = Menu::with_items(app, &[&quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("轻饮 · 记得喝水")
                 .menu(&menu)
-                .on_menu_event(|app, e| match e.id.as_ref() {
-                    "show" => show_main(app),
-                    "quit" => app.exit(0),
-                    "450" | "500" => {
-                        let app = app.clone();
-                        let amount = e.id.as_ref().parse().unwrap();
-                        std::thread::spawn(move || {
-                            if let Err(e) = record(&app, amount, None) {
-                                rfd::MessageDialog::new()
-                                    .set_title("记录失败")
-                                    .set_description(e)
-                                    .show();
-                            }
-                        });
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, e| {
+                    if e.id.as_ref() == "quit" {
+                        app.exit(0);
                     }
-                    _ => (),
                 })
                 .on_tray_icon_event(|tray, e| {
-                    if matches!(e, TrayIconEvent::DoubleClick { .. }) {
+                    if matches!(
+                        e,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
                         show_main(tray.app_handle());
                     }
                 })
@@ -452,8 +534,20 @@ fn main() {
                     platform::autostart(true)?;
                 }
             }
+            let ball_file = app
+                .state::<Shared>()
+                .lock()
+                .unwrap()
+                .store
+                .file
+                .with_file_name("floating-ball.txt");
+            floating_ball::setup(&handle, ball_file)?;
             platform::monitor(handle.clone());
-            if !std::env::args().any(|a| a == "--autostart") {
+            let updated = updates::should_open_after_update(
+                &app.state::<Shared>().lock().unwrap().store.file,
+                &app.package_info().version.to_string(),
+            );
+            if updated || !std::env::args().any(|a| a == "--autostart") {
                 show_main(&handle);
             }
             std::thread::spawn(move || loop {
@@ -480,6 +574,9 @@ fn main() {
                 if let Some(w) = handle.get_webview_window("reminder") {
                     platform::raise(&w);
                 }
+                if let Some(w) = handle.get_webview_window("floating-ball") {
+                    ball_bounds::keep_visible(&w);
+                }
                 publish(&handle);
             });
             if smoke {
@@ -496,10 +593,29 @@ fn main() {
             Ok(())
         })
         .on_window_event(|win, e| {
+            if win.label() == "floating-ball" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                    // 保留悬浮窗口，通过偏好设置控制显示，避免关闭后无法再次开启。
+                    api.prevent_close();
+                }
+            }
             if win.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                     api.prevent_close();
-                    let _ = win.hide();
+                    let exit = win
+                        .state::<Shared>()
+                        .lock()
+                        .unwrap()
+                        .store
+                        .data
+                        .settings
+                        .close_action
+                        == "exit";
+                    if exit {
+                        win.app_handle().exit(0);
+                    } else {
+                        let _ = win.hide();
+                    }
                 }
             }
         })

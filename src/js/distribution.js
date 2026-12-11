@@ -1,0 +1,81 @@
+let releaseState={automatic:true,preferenceReady:false,preferenceSaving:false,currentVersion:'',latest:null,available:false,ready:false,busy:false,error:'',checkedAt:'',downloaded:0,total:0},releaseStarted=false,releaseListening=false;
+const fileSize=n=>`${(n/1024/1024).toFixed(1)} MB`;
+function distributionPage(){
+ const d=releaseState,desktop=window.water.desktop,latest=d.latest;
+ return `<section class="card distribution-card"><div class="distribution-heading"><span class="distribution-icon">↓</span><div><h2>轻饮${desktop?'':' · Windows 客户端'}</h2><p class="muted">Windows 10 / 11 · 64 位</p></div></div><div class="release-versions">${desktop?`<div><span>当前版本</span><strong>${d.currentVersion?'v'+esc(d.currentVersion):'—'}</strong></div>`:''}<div><span>最新版本</span><strong>${latest?'v'+esc(latest.version):'—'}</strong></div>${latest?`<div><span>发布日期</span><strong class="release-date">${new Date(latest.publishedAt).toLocaleDateString('zh-CN')}</strong></div>`:''}</div>${desktop?`<div class="setting-row automatic-update-row"><label for="automatic-updates">自动更新</label><input id="automatic-updates" data-auto-update type="checkbox" ${d.automatic?'checked':''} ${!d.preferenceReady||d.preferenceSaving?'disabled':''}></div>`:''}<div class="release-actions">${desktop?(d.ready?'<button class="primary" id="install-update">重启并更新</button>':d.available&&!d.error?`<button class="primary" id="download-update" ${d.busy?'disabled':''}>${d.busy?'正在下载…':'下载更新'}</button>`:''):(latest?`<a class="primary release-link" href="${esc(latest.url)}" rel="noopener noreferrer">下载 Windows 安装包 · ${fileSize(latest.size)}</a>`:'')}<button class="secondary" id="check-update" ${d.busy?'disabled':''}>${d.busy?'正在处理…':desktop?'检查更新':'刷新版本'}</button>${desktop&&latest&&!d.available&&!d.error?'<span class="release-status">当前版本无需更新</span>':''}</div><div id="update-progress" ${d.busy&&d.available?'':'hidden'}><progress id="update-bar" ${d.total?`value="${d.downloaded}" max="${d.total}"`:''}></progress><span id="update-percent">${d.total?Math.min(100,Math.floor(d.downloaded/d.total*100))+'%':'正在下载'}</span></div>${d.error?`<p class="release-error" role="alert">${esc(d.error)}</p>`:''}${d.checkedAt?`<p class="release-checked">上次检查：${esc(d.checkedAt)}</p>`:''}</section>`;
+}
+function renderUpdateStatus(){
+ const ready=$('update-ready');if(ready){ready.hidden=!window.water.desktop||!releaseState.ready;ready.textContent='重启并更新';ready.onclick=confirmUpdate;}
+ document.querySelector('nav [data-page="download"]')?.classList.toggle('has-update',!!releaseState.ready);
+ document.querySelectorAll('[data-auto-update]').forEach(input=>{input.checked=releaseState.automatic;input.disabled=!releaseState.preferenceReady||releaseState.preferenceSaving;});
+ if(typeof renderReleaseNotification==='function')renderReleaseNotification();
+}
+function renderRelease(){if(page==='download')render();renderUpdateStatus();}
+function listenForUpdates(){
+ if(releaseListening||!window.water.desktop)return;releaseListening=true;
+ window.water.onUpdateProgress(d=>{releaseState.downloaded=d.downloaded;releaseState.total=d.total||0;if($('update-bar')){if(d.total){$('update-bar').max=d.total;$('update-bar').value=d.downloaded;}$('update-percent').textContent=d.total?Math.min(100,Math.floor(d.downloaded/d.total*100))+'%':fileSize(d.downloaded);}}).catch(()=>{releaseListening=false;});
+}
+async function checkRelease(){
+ if(releaseState.busy)return false;if(releaseState.ready)return true;
+ releaseState.busy=true;releaseState.error='';renderRelease();
+ try{
+  if(window.water.desktop){const status=await window.water.updateStatus();releaseState.currentVersion=status.currentVersion;const result=await window.water.checkUpdate();Object.assign(releaseState,result);}
+  else{const response=await fetch('/api/releases/desktop',{signal:AbortSignal.timeout(20000)});const data=await response.json();if(!response.ok)throw Error(data.error||'版本服务暂不可用');if(!/^\d+\.\d+\.\d+$/.test(data.version)||data.url!==`https://github.com/kkkcreate/water-reminder/releases/download/v${data.version}/qingyin-${data.version}-windows-x64.msi`)throw Error('安装包来源无效');releaseState.latest=data;}
+  releaseState.checkedAt=new Date().toLocaleString('zh-CN');return true;
+ }catch(e){releaseState.error=e.message||String(e);return false;}finally{releaseState.busy=false;renderRelease();}
+}
+async function downloadRelease(){
+ if(releaseState.busy||releaseState.ready||!releaseState.available)return;
+ releaseState.busy=true;releaseState.error='';releaseState.downloaded=0;releaseState.total=0;listenForUpdates();renderRelease();
+ try{await window.water.downloadUpdate();releaseState.ready=true;}catch(e){releaseState.error=e.message||String(e);}finally{releaseState.busy=false;renderRelease();}
+}
+async function confirmUpdate(){
+ if(!releaseState.ready||releaseState.busy)return;
+ releaseState.busy=true;renderRelease();
+ try{await window.water.installUpdate();}catch(e){releaseState.error=e.message||String(e);toast(releaseState.error);}finally{releaseState.busy=false;renderRelease();}
+}
+function showUpdateComplete(status){
+ if(!status.updatedFrom||$('updated-dialog'))return;
+ const notes=Array.isArray(status.releaseNotes)?status.releaseNotes.filter(note=>typeof note==='string'&&note.trim()):[];
+ const dialog=document.createElement('dialog');dialog.id='updated-dialog';dialog.className='update-dialog';dialog.setAttribute('aria-labelledby','updated-title');dialog.innerHTML=`<div class="update-dialog-heading"><img src="assets/logo.png" width="40" height="40" alt=""><div><h2 id="updated-title">更新完成</h2><p>轻饮已更新至 v${esc(status.currentVersion)}</p></div></div>${notes.length?`<section class="update-changes" aria-label="更新内容"><h3>本次更新</h3><ul>${notes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul></section>`:''}<div class="dialog-actions"><button class="primary" id="updated-dismiss" autofocus>开始使用</button></div>`;document.body.append(dialog);dialog.showModal();
+ $('updated-dismiss').onclick=async()=>{try{await window.water.acknowledgeUpdate();dialog.close();dialog.remove();}catch(e){toast(e.message||String(e));}};
+ dialog.addEventListener('cancel',e=>{e.preventDefault();$('updated-dismiss').click();});
+}
+let autoUpdatesStarted=false,autoUpdatesInitializing,autoUpdateRunning=false,nextAutoCheck=0;
+async function initializeUpdatePreferences(){
+ if(releaseState.preferenceReady)return;
+ autoUpdatesInitializing ||= (async()=>{
+  try{const status=await window.water.updateStatus();releaseState.currentVersion=status.currentVersion;showUpdateComplete(status);releaseState.automatic=status.automatic!==false;if(status.settingsError){releaseState.error=status.settingsError;releaseState.automatic=false;}}
+  catch(e){releaseState.automatic=false;releaseState.error=e.message||String(e);}
+  finally{releaseState.preferenceReady=true;renderRelease();}
+ })();
+ await autoUpdatesInitializing;
+}
+async function runAutomaticUpdate(force=false){
+ if(!window.water.desktop||!releaseState.preferenceReady||!releaseState.automatic||releaseState.preferenceSaving||releaseState.ready||releaseState.busy||autoUpdateRunning||(!force&&Date.now()<nextAutoCheck))return;
+ autoUpdateRunning=true;releaseStarted=true;
+ try{if(await checkRelease()){if(releaseState.automatic&&releaseState.available)await downloadRelease();}}
+ finally{autoUpdateRunning=false;nextAutoCheck=Date.now()+(releaseState.error?60*60*1000:6*60*60*1000);}
+}
+async function startAutomaticUpdates(){
+ if(!window.water.desktop||autoUpdatesStarted)return;autoUpdatesStarted=true;listenForUpdates();await initializeUpdatePreferences();
+ setTimeout(()=>runAutomaticUpdate(),15000);setInterval(()=>runAutomaticUpdate(),60000);
+ window.addEventListener('online',()=>runAutomaticUpdate());
+}
+async function setAutomaticUpdates(enabled){
+ if(releaseState.preferenceSaving)return;releaseState.preferenceSaving=true;renderUpdateStatus();
+ try{releaseState.automatic=await window.water.setAutomaticUpdates(enabled);releaseState.error='';nextAutoCheck=0;}
+ catch(e){releaseState.error=e.message||String(e);if(page!=='download')toast(releaseState.error);}
+ finally{releaseState.preferenceSaving=false;renderRelease();}
+ if(releaseState.automatic)runAutomaticUpdate(true);
+}
+function bindDistribution(){
+ renderUpdateStatus();
+ document.querySelectorAll('[data-auto-update]').forEach(input=>{input.oninput=event=>event.stopPropagation();input.onchange=event=>{event.stopPropagation();setAutomaticUpdates(input.checked);};});
+ if(page!=='download')return;
+ $('check-update').onclick=checkRelease;
+ if($('download-update'))$('download-update').onclick=downloadRelease;
+ if($('install-update'))$('install-update').onclick=confirmUpdate;
+ listenForUpdates();
+ if(!releaseStarted){releaseStarted=true;checkRelease();}
+}
