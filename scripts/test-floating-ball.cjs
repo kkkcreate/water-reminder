@@ -24,6 +24,9 @@ const assert=require('node:assert/strict');
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='0%');
   const ball=page.locator('#water-ball');
   assert.equal(await ball.getAttribute('data-empty'),'true');
+  assert.equal(await ball.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
+  const animation=await page.locator('.wave-front').evaluate(el=>({timing:getComputedStyle(el).animationTimingFunction,direction:getComputedStyle(el).animationDirection}));
+  assert.deepEqual(animation,{timing:'linear',direction:'normal'});
   for(const [amount,percent] of [[500,25],[1000,50],[1999,99],[2000,100],[2500,125],[0,0]]){
    await page.evaluate(amount=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount},{day:'2000-01-01',amount:5000}];publish();},amount);
    assert.equal(await page.locator('#percentage').textContent(),`${percent}%`);

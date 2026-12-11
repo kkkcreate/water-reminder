@@ -31,6 +31,16 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   assert.equal(await page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).active)),true);
   await page.locator('#web-notification-test').click();await page.waitForFunction(()=>notifications.length===1);
   assert.equal(await page.evaluate(()=>notifications[0].options.silent),true);
+  await page.locator('#web-notification-test').click();await page.waitForFunction(()=>notifications.length===2);
+  await page.locator('#web-notification-test').click();await page.waitForFunction(()=>notifications.length===3);
+  const options=await page.evaluate(()=>notifications.map(n=>n.options));
+  assert.equal(new Set(options.map(n=>n.tag)).size,3);
+  assert.ok(options.every(n=>n.requireInteraction&&n.silent&&n.actions.some(a=>a.action==='dismiss')));
+  // 关闭按钮只关闭通知，不抢占当前页面焦点。
+  const handlers={},vm=require('node:vm');let closed=0,focused=0;
+  vm.runInNewContext(fs.readFileSync(path.join(root,'notification-sw.js'),'utf8'),{self:{addEventListener:(name,handler)=>handlers[name]=handler,clients:{matchAll:async()=>{focused++;return [];}}}});
+  handlers.notificationclick({action:'dismiss',notification:{close:()=>closed++},waitUntil:()=>{throw Error('关闭通知不应打开页面');}});
+  assert.equal(closed,1);assert.equal(focused,0);
   // 提醒设置在网页中保存时不能改掉桌面端的弹窗位置。
   await page.locator('input[name=goal]').fill('2500');await page.locator('input[name=goal]').blur();
   await page.waitForFunction(async()=>(await water.getState()).settings.goal===2500);

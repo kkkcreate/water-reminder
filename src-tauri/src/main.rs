@@ -336,6 +336,16 @@ fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
     if !std::env::args().any(|a| a == "--smoke-test") {
         return;
     }
+    let expected_visible = std::env::args().any(|arg| arg == "--expect-update-visible");
+    let visible = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    let ok = ok && (!expected_visible || visible);
+    let message = if expected_visible && !visible {
+        "更新后主窗口未打开".to_string()
+    } else {
+        message
+    };
     let _ = fs::write(
         std::env::temp_dir().join("qingyin-rust-smoke/ui-result.json"),
         serde_json::json!({"ok":ok,"message":message}).to_string(),
@@ -528,7 +538,11 @@ fn main() {
                 .with_file_name("floating-ball.txt");
             floating_ball::setup(&handle, ball_file)?;
             platform::monitor(handle.clone());
-            if !std::env::args().any(|a| a == "--autostart") {
+            let updated = updates::should_open_after_update(
+                &app.state::<Shared>().lock().unwrap().store.file,
+                &app.package_info().version.to_string(),
+            );
+            if updated || !std::env::args().any(|a| a == "--autostart") {
                 show_main(&handle);
             }
             std::thread::spawn(move || loop {

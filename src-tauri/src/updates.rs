@@ -74,13 +74,32 @@ fn installed_release_notes(current: &str) -> Vec<String> {
         .filter_map(|note| note.as_str().map(str::to_owned))
         .collect()
 }
+pub fn should_open_after_update(file: &std::path::Path, current: &str) -> bool {
+    // 兼容旧版更新器沿用 --autostart：更新后必须打开主窗口供用户查看日志。
+    if std::fs::read_to_string(file.with_file_name("pending-update.txt"))
+        .ok()
+        .is_some_and(|version| version.trim() == current)
+    {
+        return true;
+    }
+    let previous = std::fs::read_to_string(file.with_file_name("last-version.txt")).ok();
+    match (
+        previous.and_then(|value| semver::Version::parse(value.trim()).ok()),
+        semver::Version::parse(current),
+    ) {
+        (Some(previous), Ok(current)) => current > previous,
+        _ => false,
+    }
+}
 #[tauri::command]
 pub fn acknowledge_update(app: tauri::AppHandle) -> Result<(), String> {
     std::fs::write(
         preference_path(&app)?.with_file_name("last-version.txt"),
         app.package_info().version.to_string(),
     )
-    .map_err(|_| "无法保存版本状态".into())
+    .map_err(|_| "无法保存版本状态".to_string())?;
+    let _ = std::fs::remove_file(preference_path(&app)?.with_file_name("pending-update.txt"));
+    Ok(())
 }
 fn read_automatic(file: &std::path::Path) -> Result<bool, String> {
     let bytes = match std::fs::read(file) {
@@ -209,17 +228,41 @@ pub async fn download_update(
     Ok(())
 }
 #[tauri::command]
-pub fn install_update(state: tauri::State<'_, Updates>) -> Result<(), String> {
+pub fn install_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Updates>,
+) -> Result<(), String> {
     let _busy = state.start()?;
     let ready = state.ready.lock().unwrap();
     let (update, bytes) = ready.as_ref().ok_or("请先下载并验证更新")?;
-    update
-        .install(bytes)
-        .map_err(|_| "无法启动安装程序，请重试或下载安装包".to_string())
+    // 在退出旧进程前保存版本，安装器重新启动应用后即使带开机参数也显示主窗口。
+    let file = preference_path(&app)?.with_file_name("pending-update.txt");
+    std::fs::write(&file, &update.version).map_err(|_| "无法保存更新重启状态".to_string())?;
+    if update.install(bytes).is_err() {
+        let _ = std::fs::remove_file(file);
+        return Err("无法启动安装程序，请重试或下载安装包".into());
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn updated_autostart_opens_main_until_acknowledged() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("water-data.json");
+        assert!(!should_open_after_update(&file, "3.6.1"));
+        std::fs::write(dir.join("last-version.txt"), "3.6.0").unwrap();
+        assert!(should_open_after_update(&file, "3.6.1"));
+        std::fs::write(dir.join("last-version.txt"), "3.6.1").unwrap();
+        assert!(!should_open_after_update(&file, "3.6.1"));
+        std::fs::write(dir.join("pending-update.txt"), "3.6.2").unwrap();
+        assert!(!should_open_after_update(&file, "3.6.1"));
+        std::fs::write(dir.join("pending-update.txt"), "3.6.1").unwrap();
+        assert!(should_open_after_update(&file, "3.6.1"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn release_notes_match_installed_version() {
         let notes = installed_release_notes(env!("CARGO_PKG_VERSION"));
