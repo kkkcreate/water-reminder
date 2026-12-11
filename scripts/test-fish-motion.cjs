@@ -85,7 +85,7 @@ for(const surface of [40,58,74,86,100])for(let seed=1;seed<=3;seed++){
 console.log('雨中动作检查通过：多水位下交替游动与跃水，雨停后恢复巡游。');
 
 const FishSchool=scope.window.FishSchool;
-let schoolJumps=0,schoolMaxStep=0;
+let schoolJumps=0,schoolMaxStep=0,nearPasses=0;
 for(const hz of [30,60,120])for(const surface of [62,50,35,-14.88])for(let seed=1;seed<=3;seed++){
  let rng=seed;
  const school=new FishSchool(()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296;});
@@ -104,7 +104,8 @@ for(const hz of [30,60,120])for(const surface of [62,50,35,-14.88])for(let seed=
   }
   const [a,b]=school.fish;
   if(b){
-   assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>=school.radius(a)+school.radius(b)-.01,'包括入场、跃水和回落在内，两条鱼的完整轮廓都不能重叠');
+   assert.ok(school.contact(a,b).gap>=-.01,'包括入场、跃水和回落在内，两条鱼的完整轮廓都不能重叠');
+   if(!a.entry&&!b.entry&&a.mode==='swim'&&b.mode==='swim'&&Math.hypot(a.x-b.x,a.y-b.y)<20&&school.contact(a,b).gap<3)nearPasses++;
   }
  }
  assert.equal(school.fish.length,2);
@@ -112,20 +113,31 @@ for(const hz of [30,60,120])for(const surface of [62,50,35,-14.88])for(let seed=
  if(surface>32)assert.equal(jumpers.size,2,'两条鱼都应获得跃水机会');
 }
 const school=new FishSchool(()=>.5);
+const closeSchool=new FishSchool(()=>.5),left=new FishMotion(()=>.5),right=new FishMotion(()=>.5);
+for(const fish of [left,right]){fish.scale=.8;fish.x=55;fish.angle=0;fish.vx=14;fish.vy=0;}
+left.y=80;right.y=90;closeSchool.fish=[left,right];
+assert.ok(closeSchool.contact(left,right).gap>0,'相距十像素的并排鱼身仍然可以互不重叠');
+assert.equal(closeSchool.avoid(left,0,14).angle,0,'平行靠近游动时不应强制转头排斥');
+closeSchool.separate(62);assert.equal(left.y,80);assert.equal(right.y,90);
+right.y=83;assert.ok(closeSchool.contact(left,right).gap<0);
+closeSchool.separate(62);assert.ok(closeSchool.contact(left,right).gap>=0,'真正碰到身体时才进行分离');
+assert.ok(nearPasses>20,'随机巡游中应自然出现贴近经过，而不是一直保持大间距');
 school.step(.016,110,.1,true);assert.equal(school.fish.length,0,'水太少时不显示鱼');
 school.step(.016,100,.5,true);assert.equal(school.fish.length,0,'水位动画尚未上升时不能提前入场');
 school.step(.016,89,.2,true);assert.equal(school.fish.length,1);
-assert.ok(school.fish[0].x<0,'第一条鱼从球外游入');
+assert.ok(school.fish[0].y>62&&Math.hypot(school.fish[0].x-62,school.fish[0].y-62)>60,'第一条鱼从下半部边缘游入');
 for(let i=0;i<300;i++)school.step(1/60,89,.2,false);
 assert.ok(!school.fish[0].entry,'第一条鱼应完成入场');
 school.step(.016,63,.49);assert.equal(school.fish.length,1);
 school.step(.016,62,.5);assert.equal(school.fish.length,2);
-assert.ok(school.fish[1].x<0||school.fish[1].x>124,'第二条鱼从另一侧球外游入');
+assert.ok(school.fish[1].y>62&&Math.hypot(school.fish[1].x-62,school.fish[1].y-62)>60,'第二条鱼也从下半部边缘游入');
 school.step(.016,62,.5,false,true);school.step(.016,62,.5,false,true);
 const still=school.fish.map(f=>[f.x,f.y]);school.step(.016,62,.5,false,true);
 assert.deepEqual(school.fish.map(f=>[f.x,f.y]),still,'减少动态效果时双鱼保持静止且分离');
-school.step(.016,110,.1);assert.equal(school.fish.length,0,'饮水量撤回到浅水时移除游鱼');
-console.log(`双鱼检查通过：分级水量入场、完整轮廓避让、${schoolJumps} 次互斥跃水、雨停回游，最大单帧位移 ${schoolMaxStep.toFixed(2)} px。`);
+school.step(.016,110,.1);assert.ok(school.fish.every(f=>f.exit),'饮水量撤回到浅水时先向下缘游出');
+for(let i=0;i<120;i++)school.step(1/60,110,.1);
+assert.equal(school.fish.length,0,'游到下缘后才完成退场');
+console.log(`双鱼检查通过：${nearPasses} 帧自然靠近、${schoolJumps} 次互斥跃水、轮廓无重叠，最大单帧位移 ${schoolMaxStep.toFixed(2)} px。`);
 
 const surfaceFor=progress=>{
  if(progress>=1)return -14.88;
@@ -143,10 +155,57 @@ for(const hz of [30,60,120]){
    filling.step(1/hz,surface,progress,t<1);
    assert.ok(filling.fish.filter(f=>f.mode!=='swim').length<=1,'涨水途中也只能一条鱼跃水');
    const [a,b]=filling.fish;
-   if(b)assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>=filling.radius(a)+filling.radius(b)-.01,'涨水及入场时也不能重叠');
+   if(b)assert.ok(filling.contact(a,b).gap>=-.01,'涨水及入场时也不能重叠');
   }
   from=to;
  }
  assert.equal(filling.fish.length,2);assert.equal(filling.raining,false);
 }
 console.log('持续涨水检查通过：从空球跨过第一条鱼、第二条鱼和满水阈值，入场、避让与跃水互斥保持有效。');
+
+for(const hz of [30,60,120]){
+ let seed=9;const draining=new FishSchool(()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;});
+ for(let i=0;i<hz*8;i++)draining.step(1/hz,45,.7);
+ const gold=draining.fish.find(f=>f.id===0),blue=draining.fish.find(f=>f.id===1);
+ assert.notDeepEqual(gold.palette,blue.palette,'两条鱼必须使用不同配色');
+ assert.ok(blue.scale>gold.scale&&blue.scale/gold.scale<1.2,'后进入的浅蓝色鱼应略大，不能夸张放大');
+ let blueExited=false,goldExited=false;
+ for(let i=0;i<hz*6;i++){
+  const t=Math.min(1,i/(hz*3.6)),p=t*t*(3-2*t),progress=.7*(1-p),surface=45+(124-45)*p;
+  draining.step(1/hz,surface,progress,false,false,t<1);
+  const a=draining.fish.find(f=>f.id===0),b=draining.fish.find(f=>f.id===1);
+  if(progress>=.5&&b)assert.ok(!b.exit,'未低于 50% 时不能提前让第二条鱼退场');
+  if(b?.exit){blueExited=true;assert.ok(b.y>=b.exit.start.y,'浅蓝色鱼应朝下缘游出');}
+  if(a?.exit){goldExited=true;assert.ok(progress<.2,'第一条金色鱼应保留到浅水阈值');}
+  if(a&&b)assert.ok(draining.contact(a,b).gap>=-.05,'下降和退场时也不能穿叠');
+ }
+ assert.ok(blueExited&&goldExited);assert.equal(draining.fish.length,0);
+}
+console.log('下降检查通过：双鱼配色区分，低于 50% 后进入的鱼下游退场，浅水时第一条鱼再退场。');
+
+// 覆盖退场鱼从后方追上球底巡游鱼的情况，退场曲线也必须让行。
+for(let seed=1;seed<=20;seed++){
+ let rng=seed;const group=new FishSchool(()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296;});
+ for(let i=0;i<360+seed*25;i++)group.step(1/60,50,.65,true);
+ for(let i=0;i<360;i++){
+  const t=Math.min(1,i/216),p=t*t*(3-2*t);group.step(1/60,50+74*p,.65*(1-p),false,false,t<1);
+  const [a,b]=group.fish;if(b)assert.ok(group.contact(a,b).gap>=-.05,`退场追尾，种子 ${seed}，帧 ${i}`);
+ }
+ assert.equal(group.fish.length,0);
+}
+console.log('退场追尾检查通过：20 组不同巡游位置均能让行并从下缘离开。');
+
+const entrances=new Set(),exits=new Set();
+for(let seed=1;seed<=20;seed++){
+ let rng=seed;const group=new FishSchool(()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296;});
+ group.step(1/60,62,.6);
+ for(const fish of group.fish){const start=fish.entry.start;assert.ok(start.y>62);entrances.add(Math.round(start.x)+','+Math.round(start.y));}
+ for(let i=0;i<240;i++)group.step(1/60,62,.6);
+ group.step(1/60,62,.49,false,false,true);
+ const blue=group.fish.find(f=>f.id===1),end=blue.exit.end;
+ assert.ok(end.y>62&&end.y>blue.exit.start.y,'随机退场必须向下并越过下半部边缘');
+ exits.add(Math.round(end.x)+','+Math.round(end.y));
+ assert.ok(Math.hypot(end.x-62,end.y-62)>60+group.radius(blue),'尾鳍完全被边缘遮住后才能结束退场');
+}
+assert.ok(entrances.size>15&&exits.size>15,'进出位置应有足够随机变化，不能重复走固定出入口');
+console.log('随机下缘检查通过：进出位置均限定下半部且有随机变化，浅蓝色鱼稍大。');

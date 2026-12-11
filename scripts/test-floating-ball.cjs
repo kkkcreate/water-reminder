@@ -36,10 +36,12 @@ const assert=require('node:assert/strict');
   const ball=page.locator('#water-ball');
   assert.equal(await ball.getAttribute('data-empty'),'true');
   assert.equal(await ball.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
+  assert.equal(await page.locator('#fish-entry-canvas, #vortex-canvas').count(),0,'不能保留球外鱼层或漩涡层');
   const animation=await page.locator('.wave-front').evaluate(el=>({timing:getComputedStyle(el).animationTimingFunction,direction:getComputedStyle(el).animationDirection}));
   assert.deepEqual(animation,{timing:'linear',direction:'normal'});
   for(const [amount,percent] of [[500,25],[1000,50],[1999,99],[2000,100],[2500,125],[0,0]]){
    await page.evaluate(amount=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount},{day:'2000-01-01',amount:5000}];publish();},amount);
+   if(amount===0)await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false');
    assert.equal(await page.locator('#percentage').textContent(),`${percent}%`);
    assert.equal(await ball.getAttribute('data-full'),String(amount>=2000));
    assert.equal(await ball.getAttribute('aria-valuenow'),String(Math.min(100,percent)));
@@ -47,10 +49,9 @@ const assert=require('node:assert/strict');
    await page.waitForTimeout(1200);
    if(amount>=2000){
     const covered=await ball.evaluate(el=>{
-     const bottom=el.getBoundingClientRect().bottom;
-     return [...el.querySelectorAll('.wave')].every(wave=>wave.getBoundingClientRect().bottom>=bottom+1);
+     return getComputedStyle(el).backgroundImage.includes('linear-gradient')&&[...el.querySelectorAll('.wave')].every(wave=>getComputedStyle(wave).animationName==='none'&&getComputedStyle(wave).visibility==='hidden');
     });
-    assert.ok(covered,'满水及超额时，上移后的水层必须覆盖球体底部');
+    assert.ok(covered,'满水及超额时使用完整静态水体，不能残留波浪或顶部白色区域');
    }
    await page.screenshot({path:path.join(out,`floating-ball-${percent}.png`),omitBackground:true});
   }
@@ -121,6 +122,31 @@ const assert=require('node:assert/strict');
    return {varied:positions.size>150,jumped,returned,outside,emptyHidden,reduced:fish.x===stationary[0]&&fish.y===stationary[1]};
   });
   assert.deepEqual(simulation,{varied:true,jumped:true,returned:true,outside:false,emptyHidden:true,reduced:true});
+  const closeSwimming=await page.evaluate(()=>{
+   let seed=4;const school=new FishSchool(()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;});
+   const canvases=[0,1].map(()=>Object.assign(document.createElement('canvas'),{width:124,height:124}));
+   let overlap=false,nearest=Infinity,preview;
+   for(let frame=0;frame<2400;frame++){
+    school.step(1/60,62,.6,frame<1500);
+    if(frame%5||school.fish.length<2||school.fish.some(f=>f.entry))continue;
+    const pixels=school.fish.map((fish,i)=>{
+     const ctx=canvases[i].getContext('2d');ctx.clearRect(0,0,124,124);
+     FishMotion.prototype.draw.call({...fish,ripples:[],drops:[]},ctx);
+     return ctx.getImageData(0,0,124,124).data;
+    });
+    for(let i=3;i<pixels[0].length;i+=4)if(pixels[0][i]>64&&pixels[1][i]>64)overlap=true;
+    const [a,b]=school.fish,distance=Math.hypot(a.x-b.x,a.y-b.y);
+    if(a.mode==='swim'&&b.mode==='swim'&&distance<nearest){
+     nearest=distance;const canvas=Object.assign(document.createElement('canvas'),{width:248,height:248}),ctx=canvas.getContext('2d');
+     ctx.scale(2,2);ctx.beginPath();ctx.arc(62,62,60,0,Math.PI*2);ctx.clip();ctx.fillStyle='#e8f0ea';ctx.fillRect(0,0,124,124);ctx.fillStyle='#78ad90';ctx.fillRect(0,62,124,62);
+     for(const fish of school.fish)FishMotion.prototype.draw.call({...fish,ripples:[],drops:[]},ctx);preview=canvas.toDataURL();
+    }
+   }
+   return {overlap,nearest,preview};
+  });
+  assert.equal(closeSwimming.overlap,false,'实际鱼身和鱼鳍像素不能穿叠');
+  assert.ok(closeSwimming.nearest<20,'实际巡游应允许靠近');
+  fs.writeFileSync(path.join(out,'fish-near-pass.png'),Buffer.from(closeSwimming.preview.split(',')[1],'base64'));
   const sequence=await page.evaluate(()=>{
    let seed=25;const fish=new FishMotion(()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}),frames=[];
    let take=-1,before;
@@ -146,35 +172,30 @@ const assert=require('node:assert/strict');
   for(const amount of [200,1500,2400]){
    await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html?amount=${amount}`);
    await page.waitForFunction(()=>document.querySelector('#water-ball').classList.contains('is-filling'));
-   assert.equal(await page.locator('#vortex-canvas').isVisible(),true,'有今日记录时启动漩涡注水');
    assert.equal(await page.locator('#rain-canvas').isVisible(),false,'首次注水不下雨');
    assert.ok(parseInt(await page.locator('#percentage').textContent())<5,'启动从空球开始');
    const startupPromise=page.evaluate(()=>new Promise(resolve=>{
-    let last=-1,lastY=124,backwards=false,earlyFish=false,rainWhenFull=false,maxSpeed=0,lastTime;
+    let last=-1,lastY=124,backwards=false,earlyFish=false,rainWhenFull=false,maxSpeed=0,lastTime,outsideFish=false,frames=0;
     function sample(time){
      const ball=document.querySelector('#water-ball'),percent=parseInt(document.querySelector('#percentage').textContent),count=Number(ball.dataset.fishCount)||0;
      const y=new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.water')).transform).m42;
      backwards ||= percent<last||y>lastY+.01;
      earlyFish ||= percent<20&&count>0||percent<50&&count>1;
      rainWhenFull ||= percent>=100&&!document.querySelector('#rain-canvas').hidden;
+     if(frames++%8===0){
+      const canvas=document.querySelector('#fish-canvas'),data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,scale=canvas.width/124;
+      for(let i=3;i<data.length;i+=4)if(data[i]){const p=(i-3)/4,x=p%canvas.width,y=Math.floor(p/canvas.width);if(Math.hypot((x+.5)/scale-62,(y+.5)/scale-62)>61)outsideFish=true;}
+     }
      if(lastTime)maxSpeed=Math.max(maxSpeed,Math.abs(y-lastY)/(time-lastTime));
      last=percent;lastY=y;lastTime=time;publish();
-     if(ball.getAttribute('aria-busy')==='false')resolve({backwards,earlyFish,rainWhenFull,maxSpeed,percent});else requestAnimationFrame(sample);
+     if(ball.getAttribute('aria-busy')==='false')resolve({backwards,earlyFish,rainWhenFull,maxSpeed,percent,outsideFish});else requestAnimationFrame(sample);
     }requestAnimationFrame(sample);
    }));
    await page.waitForTimeout(3800);
-   const confinedVortex=await page.evaluate(()=>{
-    const canvas=document.querySelector('#vortex-canvas'),ctx=canvas.getContext('2d'),scale=canvas.width/124;
-    const surface=new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.water')).transform).m42;
-    const data=ctx.getImageData(0,0,canvas.width,canvas.height).data,limit=Math.max(0,Math.floor((surface-4)*scale))*canvas.width*4;
-    let above=false,visible=false;
-    for(let i=3;i<data.length;i+=4)if(data[i]){visible=true;if(i<limit)above=true;}
-    return {above,visible};
-   });
-   assert.deepEqual(confinedVortex,{above:false,visible:true},'漩涡只能在水内绘制，空中不能再出现水柱');
-   await page.screenshot({path:path.join(out,`floating-ball-vortex-${amount}.png`),omitBackground:true});
+   await page.screenshot({path:path.join(out,`floating-ball-rise-${amount}.png`),omitBackground:true});
    const startup=await startupPromise;
    assert.equal(startup.backwards,false);assert.equal(startup.earlyFish,false);assert.equal(startup.rainWhenFull,false);
+   assert.equal(startup.outsideFish,false,'入场过程中鱼不能显示在球体外');
    assert.ok(startup.maxSpeed<.03,'启动注水应平缓连续，不被重复广播打断');
    assert.equal(startup.percent,amount/20);assert.equal(await page.evaluate(()=>addCalls),0,'启动动画不新增饮水记录');
    await page.waitForFunction(count=>Number(document.querySelector('#water-ball').dataset.fishCount)===count,amount<400?0:2);
@@ -182,18 +203,17 @@ const assert=require('node:assert/strict');
   }
   await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html?amount=800&hidden`);
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='0%');
-  assert.equal(await page.locator('#vortex-canvas').isVisible(),false);
+  assert.equal(await page.locator('#vortex-canvas').count(),0);
   await page.evaluate(()=>{window.mockHidden=false;document.dispatchEvent(new Event('visibilitychange'));});
-  await page.waitForFunction(()=>!document.querySelector('#vortex-canvas').hidden);
+  await page.waitForFunction(()=>document.querySelector('#water-ball').classList.contains('is-filling'));
   await page.waitForTimeout(1200);
   await page.evaluate(()=>{
    const ball=document.querySelector('#water-ball');
    ball.dispatchEvent(new MouseEvent('dblclick',{button:0}));ball.dispatchEvent(new MouseEvent('dblclick',{button:0}));
   });
   await page.waitForFunction(()=>fixture.records.length===2);
-  assert.equal(await page.evaluate(()=>addCalls),1,'漩涡中也不能重复提交同一笔正在保存的记录');
-  assert.equal(await page.locator('#vortex-canvas').isVisible(),true);
-  assert.equal(await page.locator('#rain-canvas').isVisible(),true,'漩涡中双击需要叠加下雨');
+  assert.equal(await page.evaluate(()=>addCalls),1,'初始涨水中也不能重复提交同一笔正在保存的记录');
+  assert.equal(await page.locator('#rain-canvas').isVisible(),true,'初始涨水中双击需要叠加下雨');
   const combinedPromise=page.evaluate(()=>new Promise(resolve=>{
    let last=-1,backwards=false,lastY=124,lastTime,maxSpeed=0;
    const sample=time=>{
@@ -205,24 +225,47 @@ const assert=require('node:assert/strict');
    };requestAnimationFrame(sample);
   }));
   await page.waitForTimeout(3500);
-  await page.screenshot({path:path.join(out,'floating-ball-vortex-and-rain.png'),omitBackground:true});
+  await page.screenshot({path:path.join(out,'floating-ball-rise-and-rain.png'),omitBackground:true});
   const combined=await combinedPromise;
   assert.equal(combined.backwards,false);assert.ok(combined.maxSpeed<.03);assert.equal(combined.percent,50);
   assert.equal(await page.evaluate(()=>fixture.records.reduce((sum,r)=>sum+r.amount,0)),1000);
-  assert.equal(await page.locator('#vortex-canvas').isVisible(),false);assert.equal(await page.locator('#rain-canvas').isVisible(),false);
+  assert.equal(await page.locator('#vortex-canvas').count(),0);assert.equal(await page.locator('#rain-canvas').isVisible(),false);
   await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html?amount=800`);
-  await page.waitForFunction(()=>!document.querySelector('#vortex-canvas').hidden);
+  await page.waitForFunction(()=>document.querySelector('#water-ball').classList.contains('is-filling'));
   await page.waitForTimeout(1200);await page.evaluate(()=>{window.addFail=true;});await ball.dblclick();
   await page.waitForFunction(()=>document.querySelector('#caption').textContent==='记录失败，请重试');
-  assert.equal(await page.locator('#vortex-canvas').isVisible(),true,'保存失败不能打断原本的漩涡');
   assert.equal(await page.locator('#rain-canvas').isVisible(),false);
   await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false',{},{timeout:12000});
   assert.equal(await page.locator('#percentage').textContent(),'40%');assert.equal(await page.evaluate(()=>fixture.records.length),1);
+  await page.evaluate(()=>{fixture.records=[{id:'keep',day:new Date().toLocaleDateString('sv-SE'),amount:800},{id:'remove',day:new Date().toLocaleDateString('sv-SE'),amount:1600}];publish();});
+  await page.waitForTimeout(4500);
+  await page.evaluate(()=>{fixture.records=fixture.records.filter(r=>r.id!=='remove');publish();});
+  const drainingPromise=page.evaluate(()=>new Promise(resolve=>{
+   let last=120,lastY=-15,backwards=false,airborne=false,maxSpeed=0,lastTime;
+   function sample(time){
+    const ball=document.querySelector('#water-ball'),percent=parseInt(document.querySelector('#percentage').textContent);
+    const surface=new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.water')).transform).m42;
+    backwards ||= percent>last||surface<lastY-.01;
+    if(lastTime)maxSpeed=Math.max(maxSpeed,Math.abs(surface-lastY)/(time-lastTime));last=percent;lastY=surface;lastTime=time;
+    const canvas=document.querySelector('#fish-canvas'),data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    const limit=Math.max(0,Math.floor((surface-3)*canvas.width/124))*canvas.width*4;
+    for(let i=3;i<Math.min(limit,data.length);i+=4)if(data[i])airborne=true;
+    publish();
+    if(ball.getAttribute('aria-busy')==='false')resolve({backwards,airborne,maxSpeed,percent});else requestAnimationFrame(sample);
+   }requestAnimationFrame(sample);
+  }));
+  await page.waitForTimeout(1800);await page.screenshot({path:path.join(out,'floating-ball-draining.png'),omitBackground:true});
+  const draining=await drainingPromise;
+  assert.equal(draining.backwards,false);assert.equal(draining.airborne,false);assert.ok(draining.maxSpeed<.07);assert.equal(draining.percent,40);
+  await page.waitForFunction(()=>document.querySelector('#water-ball').dataset.fishCount==='1');
+  await page.evaluate(()=>{fixture.records=[];publish();});
+  await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false'&&document.querySelector('#water-ball').dataset.fishCount==='0');
+  assert.equal(await page.locator('#percentage').textContent(),'0%');assert.equal(await page.evaluate(()=>fixture.records.length),0);
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html?amount=1500`);
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='75%'&&document.querySelector('#water-ball').dataset.fishCount==='2');
-  assert.equal(await page.locator('#vortex-canvas').isVisible(),false);assert.equal(await page.locator('#rain-canvas').isVisible(),false);
+  assert.equal(await page.locator('#vortex-canvas').count(),0);assert.equal(await page.locator('#rain-canvas').isVisible(),false);
   assert.deepEqual(errors,[]);
-  console.log('悬浮球验证通过：启动漩涡注水、隐藏窗口延迟入场、漩涡与下雨叠加、追加水量连续上升、保存失败保留漩涡、分级游鱼、满水无雨、拖拽与双击区分、失败回滚和减少动态效果。');
+  console.log('悬浮球验证通过：启动初始涨水注水、隐藏窗口延迟入场、初始涨水与下雨叠加、追加水量连续上升、保存失败保留初始涨水、分级游鱼、满水无雨、拖拽与双击区分、失败回滚和减少动态效果。');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});
