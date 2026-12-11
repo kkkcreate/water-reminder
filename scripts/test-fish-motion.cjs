@@ -83,3 +83,70 @@ for(const surface of [40,58,74,86,100])for(let seed=1;seed<=3;seed++){
  assert.ok(fish.nextJump>fish.time,'雨停后恢复普通跃水间隔');
 }
 console.log('雨中动作检查通过：多水位下交替游动与跃水，雨停后恢复巡游。');
+
+const FishSchool=scope.window.FishSchool;
+let schoolJumps=0,schoolMaxStep=0;
+for(const hz of [30,60,120])for(const surface of [62,50,35,-14.88])for(let seed=1;seed<=3;seed++){
+ let rng=seed;
+ const school=new FishSchool(()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296;});
+ const jumpers=new Set();
+ for(let frame=0;frame<hz*60;frame++){
+  const before=school.fish.map(f=>({x:f.x,y:f.y,mode:f.mode,entry:!!f.entry}));
+  school.step(1/hz,surface,surface<0?1:.6,frame<hz*45);
+  assert.ok(school.fish.filter(f=>f.mode!=='swim').length<=1,'只能一条鱼准备、跃出或入水');
+  for(let i=0;i<school.fish.length;i++){
+   const fish=school.fish[i],old=before[i];
+   if(old&&!old.entry&&!fish.entry){
+    const distance=Math.hypot(fish.x-old.x,fish.y-old.y);schoolMaxStep=Math.max(schoolMaxStep,distance);
+    assert.ok(distance<4.5,`双鱼运动不能瞬移：${distance} px，${surface} / ${hz} / ${seed}，${old.mode}->${fish.mode}`);
+   }
+   if(fish.mode==='jump'&&old?.mode!=='jump'){schoolJumps++;jumpers.add(fish.id);}
+  }
+  const [a,b]=school.fish;
+  if(b){
+   assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>=school.radius(a)+school.radius(b)-.01,'包括入场、跃水和回落在内，两条鱼的完整轮廓都不能重叠');
+  }
+ }
+ assert.equal(school.fish.length,2);
+ assert.ok(school.fish.every(f=>!f.entry&&f.mode==='swim'),'入场应完成，雨停后应恢复巡游');
+ if(surface>32)assert.equal(jumpers.size,2,'两条鱼都应获得跃水机会');
+}
+const school=new FishSchool(()=>.5);
+school.step(.016,110,.1,true);assert.equal(school.fish.length,0,'水太少时不显示鱼');
+school.step(.016,100,.5,true);assert.equal(school.fish.length,0,'水位动画尚未上升时不能提前入场');
+school.step(.016,89,.2,true);assert.equal(school.fish.length,1);
+assert.ok(school.fish[0].x<0,'第一条鱼从球外游入');
+for(let i=0;i<300;i++)school.step(1/60,89,.2,false);
+assert.ok(!school.fish[0].entry,'第一条鱼应完成入场');
+school.step(.016,63,.49);assert.equal(school.fish.length,1);
+school.step(.016,62,.5);assert.equal(school.fish.length,2);
+assert.ok(school.fish[1].x<0||school.fish[1].x>124,'第二条鱼从另一侧球外游入');
+school.step(.016,62,.5,false,true);school.step(.016,62,.5,false,true);
+const still=school.fish.map(f=>[f.x,f.y]);school.step(.016,62,.5,false,true);
+assert.deepEqual(school.fish.map(f=>[f.x,f.y]),still,'减少动态效果时双鱼保持静止且分离');
+school.step(.016,110,.1);assert.equal(school.fish.length,0,'饮水量撤回到浅水时移除游鱼');
+console.log(`双鱼检查通过：分级水量入场、完整轮廓避让、${schoolJumps} 次互斥跃水、雨停回游，最大单帧位移 ${schoolMaxStep.toFixed(2)} px。`);
+
+const surfaceFor=progress=>{
+ if(progress>=1)return -14.88;
+ let low=0,high=1;
+ for(let i=0;i<24;i++){const h=(low+high)/2;if(h*h*(3-2*h)<progress)low=h;else high=h;}
+ return (1-(low+high)/2)*124;
+};
+for(const hz of [30,60,120]){
+ let seed=7;const filling=new FishSchool(()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;});
+ let from=0;
+ for(const to of [.35,.65,1.15]){
+  for(let frame=0;frame<hz*12;frame++){
+   const t=Math.min(1,frame/(hz*8)),p=t*t*(3-2*t),progress=from+(to-from)*p;
+   const surface=surfaceFor(from)+(surfaceFor(to)-surfaceFor(from))*p;
+   filling.step(1/hz,surface,progress,t<1);
+   assert.ok(filling.fish.filter(f=>f.mode!=='swim').length<=1,'涨水途中也只能一条鱼跃水');
+   const [a,b]=filling.fish;
+   if(b)assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>=filling.radius(a)+filling.radius(b)-.01,'涨水及入场时也不能重叠');
+  }
+  from=to;
+ }
+ assert.equal(filling.fish.length,2);assert.equal(filling.raining,false);
+}
+console.log('持续涨水检查通过：从空球跨过第一条鱼、第二条鱼和满水阈值，入场、避让与跃水互斥保持有效。');
