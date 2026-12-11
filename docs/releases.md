@@ -12,6 +12,8 @@
 
 3.9.7 起已下载更新仍会继续检查新版本；连续发布时用最新版本替换旧待安装包，同版本检查保留已验证的包，不重复下载。点击「重启并更新」会再次核对最新版本，必要时先下载最新包，再安装一次。旧客户端需先升级到 3.9.7 才具备此行为。
 
+3.9.8 起自动检查、下载、暂时失败与重试保持静默，准备好后才显示「重启并更新」。进入软件更新页面不会展示后台错误；主动点击检查时才显示检查反馈。后台下载期间手动检查共用同一任务，显示已有进度，不额外启动下载。
+
 发布前同步修改 `src/index.html` 的 `qingyin-version`、服务端 `internal/api/release_watch.go` 的 `applicationVersion`、`package.json`、`package-lock.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 的版本，运行测试并构建。Tauri 更新公钥存于 `src-tauri/tauri.conf.json`；私钥必须保存在仓库外，备份到安全位置，不能提交至开源仓库或上传为 Release 附件。丢失或更换私钥会导致旧客户端无法验证后续更新。
 
 ```powershell

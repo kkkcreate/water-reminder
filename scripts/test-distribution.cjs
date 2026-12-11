@@ -54,7 +54,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
     throw Error(command);
    }}};
   },{data,latest});
-  await native.goto(base);await native.locator('nav [data-page="download"]').click();await native.getByText('v3.3.0',{exact:true}).waitFor();await native.locator('#download-update').waitFor();
+  await native.goto(base);await native.locator('nav [data-page="download"]').click();await native.getByText('v3.3.0',{exact:true}).waitFor();await native.locator('#check-update').click();await native.locator('#download-update').waitFor();
   assert.equal(await native.locator('#update-dialog,.update-changes').count(),0);
   await native.evaluate(()=>testFail(true));await native.locator('#download-update').click();await native.getByText('签名校验失败',{exact:true}).waitFor();assert.equal(await native.locator('#install-update').count(),0);
   await native.evaluate(()=>testFail(false));await native.locator('#check-update').click();await native.locator('#download-update').click();await native.locator('#install-update').click();assert.equal(await native.evaluate(()=>testInstalled()),1);assert.equal(await native.locator('#update-dialog,.update-changes').count(),0);
