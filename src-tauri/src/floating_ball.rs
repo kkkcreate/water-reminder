@@ -4,10 +4,31 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 pub struct FloatingBall {
     file: PathBuf,
     enabled: Mutex<bool>,
+    amount_file: PathBuf,
+    amount: Mutex<u32>,
+}
+
+fn read_amount(file: &std::path::Path) -> u32 {
+    fs::read_to_string(file)
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|amount| (1..=5000).contains(amount))
+        .unwrap_or(200)
+}
+
+fn save_amount(file: &std::path::Path, current: &mut u32, amount: u32) -> Result<(), String> {
+    if !(1..=5000).contains(&amount) {
+        return Err("双击加水量应为 1–5000 ml".into());
+    }
+    fs::write(file, amount.to_string()).map_err(|e| format!("双击加水量保存失败：{e}"))?;
+    *current = amount;
+    Ok(())
 }
 
 pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
     let enabled = fs::read_to_string(&file).ok().as_deref() == Some("true");
+    let amount_file = file.with_file_name("floating-ball-amount.txt");
+    let amount = read_amount(&amount_file);
     let window = WebviewWindowBuilder::new(
         app,
         "floating-ball",
@@ -39,6 +60,8 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
     app.manage(FloatingBall {
         file,
         enabled: Mutex::new(enabled),
+        amount_file,
+        amount: Mutex::new(amount),
     });
     if enabled {
         window.show().map_err(|e| e.to_string())?;
@@ -49,6 +72,23 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
 #[tauri::command]
 pub fn floating_ball_status(state: tauri::State<FloatingBall>) -> bool {
     *state.enabled.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn floating_ball_amount(state: tauri::State<FloatingBall>) -> u32 {
+    *state.amount.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn set_floating_ball_amount(
+    state: tauri::State<FloatingBall>,
+    amount: u32,
+) -> Result<(), String> {
+    save_amount(
+        &state.amount_file,
+        &mut state.amount.lock().unwrap(),
+        amount,
+    )
 }
 
 #[tauri::command]
@@ -75,4 +115,33 @@ pub fn set_floating_ball(
     }
     *current = enabled;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quick_amount_persists_and_rejects_invalid_or_failed_writes() {
+        let directory = std::env::temp_dir().join(format!("qingyin-ball-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let file = directory.join("amount.txt");
+        let mut current = read_amount(&file);
+        assert_eq!(current, 200);
+        for amount in [1, 350, 5000] {
+            save_amount(&file, &mut current, amount).unwrap();
+            assert_eq!(read_amount(&file), amount);
+        }
+        for amount in [0, 5001] {
+            assert!(save_amount(&file, &mut current, amount).is_err());
+            assert_eq!(current, 5000);
+            assert_eq!(read_amount(&file), 5000);
+        }
+        assert!(save_amount(&directory, &mut current, 300).is_err());
+        assert_eq!(current, 5000);
+        fs::write(&file, "broken").unwrap();
+        assert_eq!(read_amount(&file), 200);
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
 }

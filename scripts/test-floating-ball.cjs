@@ -17,8 +17,16 @@ const assert=require('node:assert/strict');
   const page=await browser.newPage({viewport:{width:144,height:144}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{
-   window.fixture={settings:{goal:2000},goals:{'2020-01-01':2000},records:[]};window.drags=0;
-   window.__TAURI__={core:{invoke:async()=>structuredClone(fixture)},event:{listen:async(name,fn)=>{window.publish=()=>fn({payload:structuredClone(fixture)});}},window:{getCurrentWindow:()=>({startDragging:async()=>{window.drags++;}})}};
+   window.fixture={settings:{goal:2000},goals:{'2020-01-01':2000},records:[]};window.drags=0;window.addCalls=0;window.drinkAmount=200;window.addFail=false;
+   window.__TAURI__={core:{invoke:async command=>{
+    if(command==='add_floating_ball_water'){
+     window.addCalls++;await new Promise(resolve=>setTimeout(resolve,120));
+     if(window.addFail)throw Error('模拟保存失败');
+     fixture.records.push({id:crypto.randomUUID(),day:new Date().toLocaleDateString('sv-SE'),amount:window.drinkAmount});
+     window.publish();await new Promise(resolve=>setTimeout(resolve,60));
+    }
+    return structuredClone(fixture);
+   }},event:{listen:async(name,fn)=>{window.publish=()=>fn({payload:structuredClone(fixture)});}},window:{getCurrentWindow:()=>({startDragging:async()=>{window.drags++;}})}};
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html`);
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='0%');
@@ -38,8 +46,55 @@ const assert=require('node:assert/strict');
   }
   await page.evaluate(()=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount:1000}];fixture.goals[new Date().toLocaleDateString('sv-SE')]=1000;publish();});
   assert.equal(await page.locator('#percentage').textContent(),'100%');
-  await page.mouse.move(72,72);await page.mouse.down();await page.mouse.up();
+  await page.mouse.click(72,72);assert.equal(await page.evaluate(()=>drags),0);
+  await page.mouse.move(72,72);await page.mouse.down();await page.mouse.move(84,78,{steps:3});await page.mouse.up();
   assert.equal(await page.evaluate(()=>drags),1);
+  await page.waitForTimeout(450);
+  await page.evaluate(()=>{fixture.goals[new Date().toLocaleDateString('sv-SE')]=2000;fixture.records=[{id:'before',day:new Date().toLocaleDateString('sv-SE'),amount:1000}];publish();});
+  await page.waitForTimeout(1200);
+  await ball.dblclick();
+  await page.waitForFunction(()=>fixture.records.length===2);
+  assert.equal(await page.evaluate(()=>fixture.records.at(-1).amount),200);
+  await page.waitForFunction(()=>document.querySelector('#water-ball').classList.contains('is-filling'));
+  assert.equal(await page.locator('#rain-canvas').isVisible(),true);
+  assert.equal(await page.locator('#percentage').textContent(),'50%');
+  await ball.dblclick();assert.equal(await page.evaluate(()=>addCalls),1);
+  await page.waitForTimeout(2400);
+  const middle=Number((await page.locator('#percentage').textContent()).replace('%',''));
+  assert.ok(middle>50&&middle<60,'雨中百分比应缓慢增长');
+  await page.evaluate(()=>publish());assert.equal(await page.locator('#percentage').textContent(),middle+'%');
+  await page.screenshot({path:path.join(out,'floating-ball-rain.png'),omitBackground:true});
+  await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false',{},{timeout:12000});
+  assert.equal(await page.locator('#percentage').textContent(),'60%');
+  assert.equal(await page.locator('#rain-canvas').isVisible(),false);
+  assert.equal(await ball.getAttribute('title'),null);
+  await page.evaluate(()=>{window.addFail=true;});await ball.dblclick();
+  await page.waitForFunction(()=>document.querySelector('#caption').textContent==='记录失败，请重试');
+  assert.equal(await page.evaluate(()=>fixture.records.length),2);
+  assert.equal(await page.locator('#percentage').textContent(),'60%');
+  assert.equal(await page.locator('#rain-canvas').isVisible(),false);
+  await page.evaluate(()=>{window.addFail=false;window.drinkAmount=350;});
+  await page.emulateMedia({reducedMotion:'reduce'});await ball.dblclick();
+  await page.waitForFunction(()=>fixture.records.length===3&&document.querySelector('#water-ball').getAttribute('aria-busy')==='false');
+  assert.equal(await page.evaluate(()=>fixture.records.at(-1).amount),350);
+  assert.equal(await page.locator('#percentage').textContent(),'77%');
+  assert.equal(await page.locator('#rain-canvas').isVisible(),false);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(()=>{fixture.records=[{id:'almost-full',day:new Date().toLocaleDateString('sv-SE'),amount:1900}];window.drinkAmount=350;publish();});
+  await page.waitForTimeout(1200);await ball.dblclick();
+  await page.waitForFunction(()=>document.querySelector('#water-ball').classList.contains('is-filling'));
+  const rise=await page.evaluate(()=>new Promise(resolve=>{
+   let previous,previousPercent=95,maxSpeed=0,backwards=false;
+   function sample(time){
+    const y=new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.water')).transform).m42;
+    const percent=parseInt(document.querySelector('#percentage').textContent);
+    if(previous&&time>previous.time)maxSpeed=Math.max(maxSpeed,Math.abs(y-previous.y)/(time-previous.time));
+    if(percent<previousPercent)backwards=true;previousPercent=percent;previous={time,y};
+    if(document.querySelector('#water-ball').getAttribute('aria-busy')==='false')resolve({maxSpeed,backwards,percent,y});else requestAnimationFrame(sample);
+   }requestAnimationFrame(sample);
+  }));
+  assert.equal(rise.backwards,false);assert.equal(rise.percent,112);
+  assert.ok(rise.maxSpeed<.02,'跨过达标点时水面不能突然跳到满格');
   const simulation=await page.evaluate(()=>{
    let seed=42;const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
    const fish=new FishMotion(random),positions=new Set(),modes=new Set();let outside=false;
@@ -72,6 +127,6 @@ const assert=require('node:assert/strict');
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await page.locator('.wave-front').evaluate(el=>getComputedStyle(el).animationName),'none');
   assert.deepEqual(errors,[]);
-  console.log('悬浮球验证通过：空球、球形水位、达标边界、超额、历史记录过滤、目标变更、拖拽调用、减少动态效果。');
+  console.log('悬浮球验证通过：空球、球形水位、达标边界、超额、历史记录过滤、目标变更、拖拽与双击区分、下雨加水、防重复、失败回滚、跨达标平缓上升、减少动态效果。');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -60,3 +60,26 @@ for(const direction of [-1,1]){
 const quiet=new FishMotion();quiet.step(1/60,58,true);
 assert.ok(quiet.spine.every(p=>Math.abs(p.y)<1e-9),'减少动态效果时不残留身体波动');
 console.log(`身体变形检查通过：尾柄摆幅 ${span(tails).toFixed(2)} px，躯干摆幅 ${span(torsos).toFixed(2)} px，左右转弯、曲率释放和水面接触时机。`);
+
+// 雨中跃起之间必须完整入水并停留，雨停后完成当前动作再回到巡游。
+for(const surface of [40,58,74,86,100])for(let seed=1;seed<=3;seed++){
+ let rng=seed;const fish=new FishMotion(()=>{rng=(rng*1664525+1013904223)>>>0;return rng/4294967296;});
+ for(let i=0;i<300;i++)fish.step(1/60,surface);
+ fish.setRaining(true);let count=0,swimSince=null,underwater=false;
+ for(let i=0;i<720;i++){
+  const old=fish.mode;fish.step(1/60,surface);
+  assert.ok(Number.isFinite(fish.x+fish.y)&&Math.hypot(fish.x-62,fish.y-62)<59,'雨中不能游出球体');
+  if(old==='dive'&&fish.mode==='swim'){swimSince=fish.time;underwater=false;}
+  if(swimSince!==null&&fish.mode==='swim'&&fish.contactPoints().every(p=>p.y>surface))underwater=true;
+  if(fish.mode==='jump'&&old!=='jump'){
+   if(count){assert.ok(underwater,'再次跃起前应游回水中');assert.ok(fish.time-swimSince>1.1,'两次跃起之间应保留水下游动时间');}
+   count++;
+  }
+ }
+ assert.ok(count>=2,'雨中应有多次交替的游动和跃起');
+ fish.setRaining(false);
+ for(let i=0;i<360;i++)fish.step(1/60,surface);
+ assert.equal(fish.mode,'swim','雨停后应恢复巡游');
+ assert.ok(fish.nextJump>fish.time,'雨停后恢复普通跃水间隔');
+}
+console.log('雨中动作检查通过：多水位下交替游动与跃水，雨停后恢复巡游。');

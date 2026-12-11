@@ -42,3 +42,29 @@ requestAnimationFrame(render);}requestAnimationFrame(render);
 const output=path.join(__dirname,'../dist/ui-review/fish-motion-preview.html');
 fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,html);
 console.log(output);
+// 直接复用实际页面与脚本，演示数据只保存在预览页内存中。
+const ballMarkup=fs.readFileSync(path.join(__dirname,'../src/floating-ball.html'),'utf8').match(/<body>([\s\S]*?)<script/)[1];
+const ballStyle=fs.readFileSync(path.join(__dirname,'../src/styles/floating-ball.css'),'utf8');
+const ballScript=fs.readFileSync(path.join(__dirname,'../src/js/floating-ball.js'),'utf8');
+const rainPreview=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>轻饮 · 下雨加水预览</title>
+<style>${ballStyle}
+html,body{width:100%;height:auto;min-height:100%;overflow:auto;background:#edf3ee;color:#304b38}body{display:block;max-width:720px;margin:40px auto;padding:0 24px}h1{font-size:26px}p{line-height:1.7}input,button{font:inherit;padding:8px 12px;border:1px solid #a8c3b0;border-radius:8px;color:inherit;background:white}input{width:110px}button{cursor:pointer}#stage{width:144px;height:144px;display:grid;place-items:center;margin:28px auto 180px;transform:scale(2);transform-origin:top center}#demo-status{font-size:14px}.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}</style>
+<h1>双击悬浮球，下雨加水</h1><p>雨滴与水面同色，水位和百分比平缓上升。鱼跃起后会先游回水里，再进行下一次跃起。下方放大两倍，方便观察。</p>
+<div class="controls"><label>每次加水 <input id="demo-amount" type="number" min="1" max="5000" value="200"> ml</label><button id="demo-reset">恢复 50%</button><button id="demo-empty">从空球开始</button></div><div id="stage">${ballMarkup}</div><p id="demo-status">演示数据不会写入软件或账户。</p>
+<script>
+const demoDay=()=>new Date().toLocaleDateString('sv-SE');
+const demo={settings:{goal:2000},goals:{[demoDay()]:2000},records:[{id:'demo',day:demoDay(),amount:1000}]};let listener;
+const publish=()=>listener?.({payload:structuredClone(demo)});
+window.__TAURI__={core:{invoke:async command=>{
+ if(command==='add_floating_ball_water'){
+  const field=document.querySelector('#demo-amount');if(!field.reportValidity())throw Error('请输入 1–5000 ml');
+  const amount=Number(field.value);await new Promise(resolve=>setTimeout(resolve,120));
+  demo.records.push({id:crypto.randomUUID(),day:demoDay(),amount});publish();
+  document.querySelector('#demo-status').textContent='本次演示增加 '+amount+' ml，仅在预览页中生效。';
+ }
+ return structuredClone(demo);
+}},event:{listen:async(name,fn)=>{listener=fn;}},window:{getCurrentWindow:()=>({startDragging:async()=>{}})}};
+const reset=amount=>{demo.records=[{id:'demo',day:demoDay(),amount}];publish();};
+document.querySelector('#demo-reset').onclick=()=>reset(1000);document.querySelector('#demo-empty').onclick=()=>reset(0);
+</script><script>${ballScript}</script><script>${source}</script></html>`;
+const rainOutput=path.join(path.dirname(output),'floating-ball-rain-preview.html');fs.writeFileSync(rainOutput,rainPreview);console.log(rainOutput);

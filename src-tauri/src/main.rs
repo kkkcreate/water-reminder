@@ -160,12 +160,30 @@ fn record(
     amount: u32,
     day: Option<String>,
 ) -> Result<serde_json::Value, String> {
+    record_checked(app, amount, day, None)
+}
+fn record_checked(
+    app: &tauri::AppHandle,
+    amount: u32,
+    day: Option<String>,
+    expected_account: Option<Option<u64>>,
+) -> Result<serde_json::Value, String> {
     let day = day.unwrap_or_else(today);
     let current = day == today();
     {
         let state = app.state::<Shared>();
         let mut s = state.lock().unwrap();
         cloud::restore_once(&mut s);
+        // 悬浮球等待保存时可能发生账户切换，必须在同一把锁内核对后再记账。
+        if let Some(expected) = expected_account {
+            let current_account = s
+                .session
+                .as_ref()
+                .and_then(|session| session.user["id"].as_u64());
+            if expected != current_account {
+                return Err("账户已切换，请重新双击记录饮水".into());
+            }
+        }
         let mut d = s.store.data.clone();
         d.add(amount, day)?;
         s.commit(d)?;
@@ -369,6 +387,18 @@ async fn add_water(
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn add_floating_ball_water(
+    app: tauri::AppHandle,
+    expected_account: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let amount = floating_ball::floating_ball_amount(app.state());
+        record_checked(&app, amount, None, Some(expected_account))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 async fn remove_water(app: tauri::AppHandle, id: String) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || remove_water_sync(app, id))
         .await
@@ -445,6 +475,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             floating_ball::floating_ball_status,
             floating_ball::set_floating_ball,
+            floating_ball::floating_ball_amount,
+            floating_ball::set_floating_ball_amount,
+            add_floating_ball_water,
             get_state,
             add_water,
             remove_water,
