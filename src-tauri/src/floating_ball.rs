@@ -8,6 +8,13 @@ pub struct FloatingBall {
     amount: Mutex<u32>,
 }
 
+fn read_enabled(file: &std::path::Path) -> bool {
+    // 未设置时默认显示，保留用户明确保存的关闭选择。
+    fs::read_to_string(file)
+        .map(|value| value.trim() != "false")
+        .unwrap_or(true)
+}
+
 fn read_amount(file: &std::path::Path) -> u32 {
     fs::read_to_string(file)
         .ok()
@@ -26,7 +33,7 @@ fn save_amount(file: &std::path::Path, current: &mut u32, amount: u32) -> Result
 }
 
 pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
-    let enabled = fs::read_to_string(&file).ok().as_deref() == Some("true");
+    let enabled = read_enabled(&file);
     let amount_file = file.with_file_name("floating-ball-amount.txt");
     let amount = read_amount(&amount_file);
     let window = WebviewWindowBuilder::new(
@@ -120,6 +127,18 @@ pub fn set_floating_ball(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visibility_defaults_on_and_preserves_explicit_choice() {
+        let file =
+            std::env::temp_dir().join(format!("qingyin-ball-visible-{}", uuid::Uuid::new_v4()));
+        assert!(read_enabled(&file));
+        fs::write(&file, "false").unwrap();
+        assert!(!read_enabled(&file));
+        fs::write(&file, "true").unwrap();
+        assert!(read_enabled(&file));
+        fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn quick_amount_persists_and_rejects_invalid_or_failed_writes() {
