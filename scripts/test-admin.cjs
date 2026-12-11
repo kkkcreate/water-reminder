@@ -88,7 +88,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   await page.locator('nav [data-page="account"]').click();
   await page.getByRole('link',{name:'用户管理',exact:true}).waitFor();
   current={...admin,id:8,email:'ordinary@example.test',role:'user'};
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?account=1');await page.getByText(current.email,{exact:true}).waitFor();
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?account=1');await page.locator('.connection-identity').getByText(current.email,{exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'用户管理',exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,checked:['管理员登录','普通用户拒绝','安全渲染昵称','保护自身账户','禁用与恢复','强制退出','删除确认','操作记录','移动布局','退出后独立登录界面','会话过期隐藏管理区域','GitHub配置保存回读','大图固定尺寸','默认头像样式与排行榜一致','管理员GitHub登录后返回后台','刷新保留管理页签'],screenshots:out}));
