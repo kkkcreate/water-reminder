@@ -50,6 +50,21 @@ const assert=require('node:assert/strict');
    return {varied:positions.size>150,jumped,returned,outside,emptyHidden,reduced:fish.x===stationary[0]&&fish.y===stationary[1]};
   });
   assert.deepEqual(simulation,{varied:true,jumped:true,returned:true,outside:false,emptyHidden:true,reduced:true});
+  const sequence=await page.evaluate(()=>{
+   let seed=25;const fish=new FishMotion(()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}),frames=[];
+   let take=-1,before;
+   for(let i=0;i<20000&&frames.length<10;i++){
+    const mode=fish.mode;fish.step(1/60,58);
+    if(mode==='burst'&&fish.mode==='jump'){frames.push(before);take=i;}
+    if(take>=0&&(i-take)%6===0)frames.push(JSON.parse(JSON.stringify(fish)));
+    before=JSON.parse(JSON.stringify(fish));
+   }
+   const canvas=document.createElement('canvas');canvas.width=frames.length*144;canvas.height=166;
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#f4f6f8';ctx.fillRect(0,0,canvas.width,canvas.height);
+   frames.forEach((frame,index)=>{ctx.save();ctx.translate(index*144+10,10);ctx.beginPath();ctx.arc(62,62,60,0,Math.PI*2);ctx.fillStyle='#e8f0ea';ctx.fill();ctx.clip();ctx.fillStyle='#78ad90';ctx.fillRect(0,58,124,70);FishMotion.prototype.draw.call(frame,ctx);ctx.restore();ctx.fillStyle='#304b38';ctx.font='12px sans-serif';ctx.fillText(frame.mode+' '+(index/10).toFixed(1)+'s',index*144+20,154);});
+   return canvas.toDataURL();
+  });
+  fs.writeFileSync(path.join(out,'fish-jump-sequence.png'),Buffer.from(sequence.split(',')[1],'base64'));
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await page.locator('.wave-front').evaluate(el=>getComputedStyle(el).animationName),'none');
   assert.deepEqual(errors,[]);
