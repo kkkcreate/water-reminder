@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod ball_bounds;
 mod cloud;
 mod config;
 mod domain;
@@ -336,6 +337,11 @@ fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
     if !std::env::args().any(|a| a == "--smoke-test") {
         return;
     }
+    let bounds_error = app
+        .get_webview_window("floating-ball")
+        .and_then(|window| ball_bounds::smoke_check(&window).err());
+    let ok = ok && bounds_error.is_none();
+    let message = bounds_error.unwrap_or(message);
     let expected_visible = std::env::args().any(|arg| arg == "--expect-update-visible");
     let visible = app
         .get_webview_window("main")
@@ -568,6 +574,9 @@ fn main() {
                 }
                 if let Some(w) = handle.get_webview_window("reminder") {
                     platform::raise(&w);
+                }
+                if let Some(w) = handle.get_webview_window("floating-ball") {
+                    ball_bounds::keep_visible(&w);
                 }
                 publish(&handle);
             });

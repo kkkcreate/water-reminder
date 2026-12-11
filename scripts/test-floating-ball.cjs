@@ -40,6 +40,16 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#percentage').textContent(),'100%');
   await page.mouse.move(72,72);await page.mouse.down();await page.mouse.up();
   assert.equal(await page.evaluate(()=>drags),1);
+  const simulation=await page.evaluate(()=>{
+   let seed=42;const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+   const fish=new FishMotion(random),positions=new Set(),modes=new Set();let outside=false;
+   for(let i=0;i<18000;i++){fish.step(1/60,58);positions.add(Math.round(fish.x)+','+Math.round(fish.y));modes.add(fish.mode);if(Math.hypot(fish.x-62,fish.y-62)>59)outside=true;}
+   const jumped=modes.has('jump'),returned=fish.nextJump!==Infinity;
+   fish.step(.016,120);const emptyHidden=!fish.visible;
+   fish.step(.016,58,true);const stationary=[fish.x,fish.y];fish.step(.016,58,true);
+   return {varied:positions.size>150,jumped,returned,outside,emptyHidden,reduced:fish.x===stationary[0]&&fish.y===stationary[1]};
+  });
+  assert.deepEqual(simulation,{varied:true,jumped:true,returned:true,outside:false,emptyHidden:true,reduced:true});
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await page.locator('.wave-front').evaluate(el=>getComputedStyle(el).animationName),'none');
   assert.deepEqual(errors,[]);

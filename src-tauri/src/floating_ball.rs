@@ -25,6 +25,7 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
     .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
+    crate::ball_bounds::install(&window)?;
     if let Some(monitor) = window.primary_monitor().map_err(|e| e.to_string())? {
         let area = monitor.work_area();
         let size = (164. * monitor.scale_factor()) as i32;
@@ -63,6 +64,7 @@ pub fn set_floating_ball(
     fs::write(&state.file, if enabled { "true" } else { "false" })
         .map_err(|e| format!("悬浮球设置保存失败：{e}"))?;
     let result = if enabled {
+        crate::ball_bounds::keep_visible(&window);
         window.show()
     } else {
         window.hide()

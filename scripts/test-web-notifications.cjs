@@ -25,7 +25,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   const open=async()=>{const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await page.locator('.quick-buttons').waitFor();return page;};
   const page=await open();assert.equal(await page.evaluate(()=>permissionRequests),0);
   await page.locator('nav [data-page=settings]').click();assert.equal(await page.locator('#placement').count(),0);
-  await page.evaluate(async()=>{const s=await water.getState();await water.saveSettings({...s.settings,start:'00:00',end:'00:00',interval:1,placement:'corner'});render();});
+  await page.evaluate(async()=>{const s=await water.getState();await water.saveSettings({...s.settings,start:'00:00',end:'00:00',interval:1,placement:'corner',quickAmounts:[320,650]});render();});
   await page.locator('#web-notification-toggle').click();await page.locator('#web-notification-test').waitFor();
   assert.equal(await page.evaluate(()=>permissionRequests),1);
   assert.equal(await page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).active)),true);
@@ -35,8 +35,34 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await page.locator('#web-notification-test').click();await page.waitForFunction(()=>notifications.length===3);
   const options=await page.evaluate(()=>notifications.map(n=>n.options));
   assert.equal(new Set(options.map(n=>n.tag)).size,3);
-  assert.ok(options.every(n=>n.requireInteraction&&n.silent&&n.actions.some(a=>a.action==='dismiss')));
-  // 关闭按钮只关闭通知，不抢占当前页面焦点。
+  assert.ok(options.every(n=>n.requireInteraction&&n.silent&&n.actions.length===2&&n.actions[0].title==='喝了 320 ml'&&n.actions[1].title==='喝了 650 ml'));
+  const worker=context.serviceWorkers()[0];
+  await worker.evaluate(async data=>{await Promise.all([recordNotificationWater(data,0),recordNotificationWater(data,1)]);},options[0].data);
+  await page.waitForFunction(async()=>(await water.getState()).records.length===1);
+  await context.setOffline(true);
+  await worker.evaluate(data=>recordNotificationWater(data,1),options[1].data);
+  await context.setOffline(false);
+  await page.waitForFunction(async()=>(await water.getState()).records.length===2);
+  assert.equal(await page.evaluate(async()=>(await water.getState()).records.at(-1).amount),650);
+  const cloudChecks=await worker.evaluate(async()=>{
+   const original=fetch;let user=7,writes=0,conflict=true,draft={records:[],revision:0};
+   self.fetch=async(url,options)=>{
+    if(url.endsWith('/me'))return new Response(JSON.stringify({id:user}));
+    if(options.method==='PUT'){writes++;if(conflict){conflict=false;return new Response('{}',{status:409});}if(options.headers['X-Qingyin-Account']!=='7')throw Error('缺少账户保护');draft=JSON.parse(options.body);return new Response(JSON.stringify(draft));}
+    return new Response(JSON.stringify(draft));
+   };
+   try{
+    const data={source:'qingyin-water-reminder',id:'cloud-notification',quickAmounts:[320,650],accountId:7};
+    await recordNotificationWater(data,0);await recordNotificationWater(data,0);
+    const result=[writes,draft.records.length,draft.records[0].amount];user=8;
+    try{await recordNotificationWater({...data,id:'different-account'},1);result.push(false);}catch{result.push(true);}
+    self.fetch=async()=>new Response('{}',{status:401});
+    try{await recordNotificationWater({...data,id:'expired'},1);result.push(false);}catch{result.push(true);}
+    return result;
+   }finally{self.fetch=original;}
+  });
+  assert.deepEqual(cloudChecks,[2,1,320,true,true]);
+  // 兼容旧通知的关闭按钮，只关闭通知，不抢占当前页面焦点。
   const handlers={},vm=require('node:vm');let closed=0,focused=0;
   vm.runInNewContext(fs.readFileSync(path.join(root,'notification-sw.js'),'utf8'),{self:{addEventListener:(name,handler)=>handlers[name]=handler,clients:{matchAll:async()=>{focused++;return [];}}}});
   handlers.notificationclick({action:'dismiss',notification:{close:()=>closed++},waitUntil:()=>{throw Error('关闭通知不应打开页面');}});
