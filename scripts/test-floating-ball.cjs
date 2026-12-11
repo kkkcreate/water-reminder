@@ -42,6 +42,13 @@ const assert=require('node:assert/strict');
    assert.equal(await ball.getAttribute('aria-valuenow'),String(Math.min(100,percent)));
    if(amount===1000){assert.ok(Math.abs(await ball.evaluate(el=>parseFloat(el.style.getPropertyValue('--level')))-50)<0.001);}
    await page.waitForTimeout(1200);
+   if(amount>=2000){
+    const covered=await ball.evaluate(el=>{
+     const bottom=el.getBoundingClientRect().bottom;
+     return [...el.querySelectorAll('.wave')].every(wave=>wave.getBoundingClientRect().bottom>=bottom+1);
+    });
+    assert.ok(covered,'满水及超额时，上移后的水层必须覆盖球体底部');
+   }
    await page.screenshot({path:path.join(out,`floating-ball-${percent}.png`),omitBackground:true});
   }
   await page.evaluate(()=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount:1000}];fixture.goals[new Date().toLocaleDateString('sv-SE')]=1000;publish();});
