@@ -3,6 +3,47 @@ const fs=require('node:fs');
 const http=require('node:http');
 const path=require('node:path');
 const assert=require('node:assert/strict');
+async function checkRecordControls(page,touch){
+ await page.locator('[data-add="450"]').click();
+ await page.locator('[data-add="500"]').click();
+ const rows=page.locator('.record'),buttons=rows.locator('[data-remove]');
+ const visibility=()=>buttons.evaluateAll(items=>items.map(el=>{
+  const style=getComputedStyle(el);
+  return [style.opacity,style.pointerEvents];
+ }));
+ const hidden=['0','none'],shown=['1','auto'];
+ for(const view of ['today','calendar']){
+  await page.locator('nav [data-page='+view+']').click();
+  await buttons.nth(1).waitFor({state:'attached'});
+  assert.deepEqual(await visibility(),[hidden,hidden],'默认隐藏删除入口，隐藏时不能点到');
+  const title=rows.first().locator('strong'),amount=rows.first().locator('.record-amount');
+  await title.scrollIntoViewIfNeeded();
+  const before=await title.boundingBox();
+  if(touch)await title.tap();else await title.hover();
+  assert.deepEqual(await visibility(),[shown,hidden],'仅显示当前记录的删除按钮');
+  assert.deepEqual(await title.boundingBox(),before);
+  assert.ok(await buttons.first().evaluate(el=>el.offsetWidth===el.offsetHeight&&getComputedStyle(el).borderRadius==='50%'));
+  assert.equal(await title.evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);return range.getClientRects().length;}),1);
+  assert.ok((await amount.boundingBox()).y>=before.y+before.height,'饮水量应在标题下方');
+  if(touch)await page.locator('#page-title').tap();else await page.mouse.move(0,0);
+  assert.deepEqual(await visibility(),[hidden,hidden]);
+  if(!touch){
+   await buttons.first().focus();await page.keyboard.press('Tab');
+   assert.deepEqual(await visibility(),[hidden,shown],'键盘聚焦时显示删除入口');
+   await page.keyboard.press('Tab');
+  }
+ }
+ async function deleteFirst(){
+  if(touch){await rows.first().locator('strong').tap();await buttons.first().tap();}
+  else{await rows.first().hover();await buttons.first().click();}
+ }
+ await deleteFirst();
+ await page.waitForFunction(()=>fixture.records.length===1);
+ assert.equal(await page.evaluate(()=>fixture.records[0].amount),450);
+ await page.locator('nav [data-page=today]').click();
+ await deleteFirst();
+ await page.waitForFunction(()=>fixture.records.length===0);
+}
 (async()=>{
  const root=path.resolve(__dirname,'../src'),out=path.resolve(__dirname,'../dist/ui-review');fs.mkdirSync(out,{recursive:true});
  const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://localhost').pathname;const file=path.join(root,name==='/'?'index.html':name);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));});
@@ -10,17 +51,24 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1240,height:860}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.route('**/js/web-bridge.js',route=>route.fulfill({contentType:'text/javascript',body:`
+  const mockBridge=route=>route.fulfill({contentType:'text/javascript',body:`
    const fixture={version:1,revision:0,settings:{goal:2000,interval:60,enabled:true,placement:'center',start:'00:00',end:'00:00',stopAtGoal:true,autoStart:false,closeAction:'tray',quickAmounts:[450,500]},goals:{'2020-01-01':2000},records:[],account:{user:{id:1,nickname:'测试用户',email:'test@example.test',avatar:''},server:'https://qingyin.antfe.com'},localRecords:2,runtime:{packaged:true,active:true,blocked:false,met:false,due:Date.now()+3725000}};
    window.fixture=fixture;window.saved=[];window.ballEnabled=false;window.ballFail=false;window.ballAmount=200;const listeners=[];
    const snap=()=>structuredClone(fixture);
    window.water={desktop:true,floatingBallAmount:async()=>window.ballAmount,setFloatingBallAmount:async amount=>{if(window.ballFail)throw Error("模拟保存失败");window.ballAmount=amount;},floatingBallStatus:async()=>window.ballEnabled,setFloatingBall:async enabled=>{if(window.ballFail)throw Error("模拟保存失败");window.ballEnabled=enabled;},updateStatus:async()=>({currentVersion:"3.4.1",automatic:false}),onUpdateProgress:async()=>()=>{},setAutomaticUpdates:async enabled=>enabled,getState:async()=>snap(),subscribe:fn=>listeners.push(fn),saveSettings:async value=>{await new Promise(r=>setTimeout(r,70));fixture.settings=structuredClone(value);window.saved.push(value);return snap();},add:async n=>{fixture.records.push({id:crypto.randomUUID(),day:new Date().toLocaleDateString('sv-SE'),amount:n,at:new Date().toISOString()});return snap();},remove:async id=>{fixture.records=fixture.records.filter(r=>r.id!==id);return snap();},preview:async()=>{},export:async()=>true,import:async()=>false,cloud:async(action,value)=>{if(action==='migration_preview')return snap();if(action==='migrate_local'){fixture.localRecords=0;return {imported:2};}if(action==='avatar'){fixture.account.user.avatar=value.image;return snap();}if(action==='leaderboard')return {total:2,page:1,pageSize:50,items:[{rank:1,userId:1,nickname:'测试用户',amount:1500,avatar:fixture.account.user.avatar},{rank:2,userId:2,nickname:'另一位用户',amount:450}]};return snap();}};
-  `}));
+  `});
+  await page.route('**/js/web-bridge.js',mockBridge);
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForSelector('[data-add="450"]');
   for(const [seconds,expected] of [[3725,'1小时02分05秒'],[3600,'1小时00分00秒'],[3599,'59分59秒'],[125,'2分05秒'],[60,'1分00秒'],[59,'59秒'],[45,'45秒'],[0,'0秒']]){const text=await page.evaluate(seconds=>{state.runtime.due=Date.now()+seconds*1000;return reminderText();},seconds);assert.equal(text,'下次提醒 '+expected);}
   assert.deepEqual(await page.evaluate(()=>[volume(0),volume(999),volume(1000),volume(1500)]),['0 ml','999 ml','1 L','1.5 L']);
   await page.evaluate(()=>{state.runtime.due=Date.now()+3725000;document.getElementById('reminder-status').textContent=reminderText();});
   await page.screenshot({path:path.join(out,'today.png'),fullPage:true});
+  await checkRecordControls(page,false);
+  const touch=await browser.newPage({viewport:{width:320,height:740},isMobile:true,hasTouch:true});
+  await touch.route('**/js/web-bridge.js',mockBridge);
+  await touch.goto(page.url());
+  await checkRecordControls(touch,true);
+  await touch.close();
   await page.locator('nav [data-page=settings]').click();assert.equal(await page.getByText('保存设置',{exact:true}).count(),0);
   const ballToggle=page.locator('[data-floating-ball]');
   await ballToggle.check();await page.waitForFunction(()=>window.ballEnabled);
@@ -100,6 +148,6 @@ const assert=require('node:assert/strict');
   await page.screenshot({path:path.join(out,'web-header-guest.png'),fullPage:true});
   await page.locator('#web-account').click();await page.getByRole('menuitem',{name:'登录',exact:true}).click();await page.locator('#auth-form').waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  assert.deepEqual(errors,[]);console.log('界面验证通过：倒计时边界、连续自动保存、快捷记录、待迁移记录归零、头像上传与排行榜单位。');
+  assert.deepEqual(errors,[]);console.log('界面验证通过，已检查饮水记录操作、每日明细分页、倒计时边界、连续自动保存、快捷记录、待迁移记录归零、头像上传与排行榜单位。');
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
