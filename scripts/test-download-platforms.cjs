@@ -20,25 +20,31 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base=`http://127.0.0.1:${server.address().port}`,browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
-  for(const [platform,ua,touch,expected] of [['Win32','Windows NT 10.0',0,'windows'],['MacIntel','Macintosh',0,'macos'],['MacIntel','Macintosh',5,'other'],['Linux armv8l','Android',5,'other'],['Linux x86_64','Linux',0,'other']]){
+  for(const [platform,ua,touch,expected,hint] of [['Win32','Windows NT 10.0',0,'windows'],['MacIntel','Macintosh',0,'macos'],['Win32','Macintosh',0,'macos','macOS'],['MacIntel','Windows NT 10.0',0,'windows','Windows'],['MacIntel','Macintosh',5,'other'],['Linux armv8l','Android',5,'other'],['Linux x86_64','Linux',0,'other']]){
    const page=await browser.newPage({viewport:{width:1240,height:860}});
-   await page.addInitScript(({platform,ua,touch})=>{Object.defineProperty(navigator,'platform',{get:()=>platform});Object.defineProperty(navigator,'userAgent',{get:()=>ua});Object.defineProperty(navigator,'maxTouchPoints',{get:()=>touch});Object.defineProperty(navigator,'userAgentData',{get:()=>undefined});},{platform,ua,touch});
+   await page.addInitScript(({platform,ua,touch,hint})=>{Object.defineProperty(navigator,'platform',{get:()=>platform});Object.defineProperty(navigator,'userAgent',{get:()=>ua});Object.defineProperty(navigator,'maxTouchPoints',{get:()=>touch});Object.defineProperty(navigator,'userAgentData',{get:()=>hint?{platform:hint}:undefined});},{platform,ua,touch,hint});
    await page.goto(base+'/?page=download');await page.locator('[data-platform="macos"] a').waitFor();
    assert.equal(await page.locator('.platform-download').count(),2);
    assert.equal(await page.locator('.platform-download.recommended').count(),expected==='other'?0:1);
    if(expected!=='other')assert.equal(await page.locator('.recommended').getAttribute('data-platform'),expected);
    assert.equal(await page.locator('[data-platform="macos"] a').getAttribute('href'),macos.url);
    assert.equal(await page.locator('[data-platform="windows"] a').getAttribute('href'),windows.url);
-   assert.deepEqual(await page.locator('.platform-version strong').allTextContents(),['v3.9.10','v3.10.0']);
+   const ordered=expected==='macos'?[macos,windows]:[windows,macos];
+   assert.deepEqual(await page.locator('.platform-version strong').allTextContents(),ordered.map(asset=>'v'+asset.version));
+   assert.deepEqual(await page.locator('.platform-download a').evaluateAll(links=>links.map(link=>link.href)),ordered.map(asset=>asset.url));
    assert.equal(await page.locator('.release-versions').count(),0);
    assert.ok((await page.locator('[data-platform="macos"] .platform-requirements').textContent()).includes('仅支持 Apple 芯片'));
-   const cards=await page.locator('.platform-download').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().top));assert.equal(cards[0],cards[1]);
+   const positions=()=>page.locator('.platform-download').evaluateAll(nodes=>nodes.map(n=>{const {left,top}=n.getBoundingClientRect();return {left,top};}));
+   const cards=await positions();assert.equal(cards[0].top,cards[1].top);assert.ok(cards[0].left<cards[1].left);
    if(expected==='macos'){
     fs.mkdirSync(path.resolve(__dirname,'../dist'),{recursive:true});
     await page.screenshot({path:path.resolve(__dirname,'../dist/download-macos.png'),fullPage:true});
    }
+   await page.setViewportSize({width:390,height:844});
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   const stacked=await positions();assert.ok(stacked[0].top<stacked[1].top);
+   assert.equal(await page.locator('.platform-download a').first().getAttribute('href'),ordered[0].url);
    if(ua==='Android'){
-    await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:path.resolve(__dirname,'../dist/download-mobile.png'),fullPage:true});
    }
    await page.close();
