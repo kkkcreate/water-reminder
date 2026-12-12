@@ -13,7 +13,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   if(u.pathname==='/api/releases/desktop')return reply(failure?503:200,failure?{error:'版本服务暂不可用'}:latest);
   if(u.pathname==='/api/leaderboard'){rankingCalls.push(u.searchParams.get('period'));return reply(200,{items:[{rank:1,userId:9,nickname:'小林',amount:1500,avatar:''},{rank:2,userId:10,nickname:'小周',amount:450,avatar:''}],total:60,page:Number(u.searchParams.get('page')),pageSize:50});}
   const file=path.join(root,u.pathname==='/'?'index.html':u.pathname);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);return res.end();}
-  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':file.endsWith('.ico')?'image/x-icon':'text/html');res.end(fs.readFileSync(file));
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':file.endsWith('.svg')?'image/svg+xml':file.endsWith('.ico')?'image/x-icon':'text/html');res.end(fs.readFileSync(file));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{

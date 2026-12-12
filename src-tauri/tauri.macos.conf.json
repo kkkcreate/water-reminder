@@ -12,7 +12,7 @@
       "minimumSystemVersion": "12.0"
     }
   },
-  "version": "3.10.0",
+  "version": "3.10.1",
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUzMUNGRDQ3NENDNDc1RjAKUldUd2RjUk1SLzBjNDMrTUR6bm1hZUIweUFhZDFMZUdTRkRFdEtPN09OZDVrSnF3a0pocFhySnIK",

@@ -15,7 +15,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   if(url.pathname.startsWith('/api/'))return json(401,{});
   const file=path.join(root,url.pathname==='/'?'index.html':url.pathname);
   if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);return res.end();}
-  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html');res.end(fs.readFileSync(file));
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':file.endsWith('.svg')?'image/svg+xml':'text/html');res.end(fs.readFileSync(file));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const base=`http://127.0.0.1:${server.address().port}`,browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
@@ -24,7 +24,9 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
    const page=await browser.newPage({viewport:{width:1240,height:860}});
    await page.addInitScript(({platform,ua,touch,hint})=>{Object.defineProperty(navigator,'platform',{get:()=>platform});Object.defineProperty(navigator,'userAgent',{get:()=>ua});Object.defineProperty(navigator,'maxTouchPoints',{get:()=>touch});Object.defineProperty(navigator,'userAgentData',{get:()=>hint?{platform:hint}:undefined});},{platform,ua,touch,hint});
    await page.goto(base+'/?page=download');await page.locator('[data-platform="macos"] a').waitFor();
+   await page.locator('.distribution-heading img').evaluate(img=>img.decode());
    assert.equal(await page.locator('.platform-download').count(),2);
+   assert.ok(await page.locator('.release-link').evaluateAll(links=>links.every(link=>link.offsetHeight>=44)));
    assert.equal(await page.locator('.platform-download.recommended').count(),expected==='other'?0:1);
    if(expected!=='other')assert.equal(await page.locator('.recommended').getAttribute('data-platform'),expected);
    assert.equal(await page.locator('[data-platform="macos"] a').getAttribute('href'),macos.url);

@@ -170,8 +170,12 @@ npm run sync:web -- ../water-reminder-server/web
 
 下载页将当前系统的安装包排在第一位。Mac 优先显示 macOS，Windows 优先显示 Windows。窄窗口下按钮纵向排列，顺序保持一致。
 
+## v3.10.2 网页与 v3.10.1 Mac 界面
+
+统一绿色主题下的操作按钮、图标、导航、表单与日历样式。手机导航完整展示八个入口，下载页在桌面和窄屏下都将当前系统排在首位。Mac 版同步更新快捷饮水、提醒、悬浮球和软件更新界面。
+
 ## macOS 客户端
 
 Mac 版从 3.10.0 开始单独发布，仅构建 Apple 芯片版本。支持菜单栏、悬浮球、休眠和锁屏暂停、登录时启动与钥匙串免登录。主窗口关闭时可选择隐藏到菜单栏或退出。
 
-开发需要 Node.js、Rust stable 和 Xcode Command Line Tools。执行 `npm ci` 后可运行 `npm start`。本机试用执行 `npm run build:mac:local`，该命令会挂载并检查 DMG，再将通过测试的映像放入 `dist/`。正式构建使用 `npm run build:mac`，签名、公证和独立标签见[发布文档](docs/releases.md)。仅网页提供双系统下载，客户端只获取当前系统的更新。
+开发需要 Node.js、Rust stable 和 Xcode Command Line Tools。执行 `npm ci` 后可运行 `npm start`。本机试用执行 `npm run build:mac:local`，该命令会挂载并检查 DMG，再将通过测试的映像放入 `dist/`。独立更新签名、直接分发与可选的 Apple 公证见[发布文档](docs/releases.md)。仅网页提供双系统下载，客户端只获取当前系统的更新。

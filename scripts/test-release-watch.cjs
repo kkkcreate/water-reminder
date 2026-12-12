@@ -52,7 +52,10 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
      throw Error(command);
     }}};
    },{automatic,installed});
-   await page.goto(base);await page.waitForFunction(()=>typeof notification==='function');return page;
+   await page.goto(base);
+   // 首次使用的账户可能没有历史目标，首页仍须显示偏好设置中的目标并启动版本订阅。
+   assert.equal(await page.locator('.ring-inner small').textContent(),'目标 2,000 ml');
+   await page.waitForFunction(()=>typeof notification==='function');return page;
   }
   const latestLabel=page=>page.locator('.release-versions>div').filter({has:page.getByText('最新版本',{exact:true})}).locator('strong');
   async function expectLatest(page,version){await latestLabel(page).filter({hasText:'v'+version}).waitFor();assert.equal(await latestLabel(page).textContent(),'v'+version);}
