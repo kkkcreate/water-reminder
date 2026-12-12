@@ -56,6 +56,32 @@ const assert=require('node:assert/strict');
   await page.locator('nav [data-page=leaderboard]').click();await page.waitForSelector('.ranking-table');assert.match(await page.locator('.ranking-table').textContent(),/1.5 L/);assert.match(await page.locator('.ranking-table').textContent(),/450 ml/);assert.equal(await page.locator('.ranking-table img.avatar').count(),1);
   await page.screenshot({path:path.join(out,'ranking.png'),fullPage:true});
   for(const name of ['calendar','stats']){await page.locator('nav [data-page='+name+']').click();assert.ok(await page.locator('#content').textContent());}
+  for(const width of [1240,390,320]){
+   await page.setViewportSize({width,height:844});
+   const dates=()=>page.locator('.day-table time').evaluateAll(nodes=>nodes.map(node=>node.dateTime));
+   const prev=page.locator('#detail-prev'),next=page.locator('#detail-next'),picker=page.locator('#detail-page');
+   for(const count of [30,365,7]){
+    await page.locator(`[data-period="${count}"]`).click();
+    const expected=await page.evaluate(n=>days(n).map(d=>d.day).reverse(),count);
+    assert.deepEqual(await dates(),expected.slice(0,10));
+    assert.ok(await page.locator('.day-table').evaluate(el=>el.parentElement.scrollHeight<=el.parentElement.clientHeight),`${width}px 下每日明细不应单独上下滚动`);
+    if(count===7){assert.equal(await page.locator('.detail-pagination').count(),0);continue;}
+    const last=Math.ceil(count/10),metrics=await page.locator('.metric strong').allTextContents();
+    assert.equal(await picker.inputValue(),'1');
+    assert.equal(await picker.locator('option').count(),last);
+    assert.ok(await prev.isDisabled());
+    assert.ok(await page.locator('.detail-pagination').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await next.click();
+    assert.deepEqual(await dates(),expected.slice(10,20));
+    assert.equal(await picker.inputValue(),'2');
+    await picker.selectOption(String(last));
+    assert.deepEqual(await dates(),expected.slice((last-1)*10));
+    assert.ok(await next.isDisabled());
+    await prev.click();
+    assert.deepEqual(await dates(),expected.slice((last-2)*10,(last-1)*10));
+    assert.deepEqual(await page.locator('.metric strong').allTextContents(),metrics);
+   }
+  }
   await page.setViewportSize({width:1440,height:1100});await page.evaluate(()=>{state=structuredClone(fixture);selectedDay=key();state.records=Array.from({length:7},(_,i)=>({id:'calendar-'+i,day:key(),amount:200,at:new Date().toISOString()}));page='calendar';render();});
   assert.equal(await page.locator('.calendar-detail .record-list').evaluate(el=>el.scrollHeight<=el.clientHeight),true,'下方有空间时不能提前滚动');await page.screenshot({path:path.join(out,'calendar-records-fill.png'),fullPage:true});
   await page.evaluate(()=>{state.records=Array.from({length:40},(_,i)=>({id:'calendar-'+i,day:key(),amount:200,at:new Date().toISOString()}));render();});assert.equal(await page.locator('.calendar-detail .record-list').evaluate(el=>el.scrollHeight>el.clientHeight),true,'记录超出剩余空间时应滚动');const detail=await page.locator('.calendar-detail').boundingBox(),add=await page.locator('.calendar-detail [data-custom]').boundingBox();assert.ok(add.y+add.height<=detail.y+detail.height&&detail.y+detail.height-add.y-add.height<35,'添加记录按钮应位于卡片底部');await page.setViewportSize({width:390,height:844});assert.equal(await page.locator('.calendar-detail .record-list').evaluate(el=>el.scrollHeight<=el.clientHeight),true,'手机布局随内容展开');await page.setViewportSize({width:1240,height:860});

@@ -1,6 +1,6 @@
 {
   "name": "water-reminder",
-  "version": "3.10.2",
+  "version": "3.10.3",
   "description": "轻饮：Windows 与 macOS 喝水提醒与饮水统计",
   "scripts": {
     "start": "tauri dev",
