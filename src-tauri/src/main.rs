@@ -4,6 +4,7 @@ mod cloud;
 mod config;
 mod domain;
 mod floating_ball;
+mod local_records;
 mod platform;
 mod session_store;
 mod updates;
@@ -62,7 +63,14 @@ impl State {
             }
             Ok(())
         } else {
-            self.store.commit(d)
+            let mut local = d;
+            local.revision = self
+                .store
+                .data
+                .revision
+                .checked_add(1)
+                .ok_or("本地数据版本无效")?;
+            self.store.commit(local)
         }
     }
 }
@@ -78,6 +86,8 @@ fn snapshot(s: &State) -> serde_json::Value {
         .as_ref()
         .map(|c| serde_json::json!({"server":c.base,"user":c.user,"remembered":c.remembered}))
         .unwrap_or(serde_json::Value::Null);
+    v["localRecordCount"] =
+        serde_json::json!(s.local_data.as_ref().unwrap_or(&s.store.data).records.len());
     v["localRecords"] = serde_json::json!(s
         .local_data
         .as_ref()
@@ -485,6 +495,7 @@ fn main() {
             get_state,
             add_water,
             remove_water,
+            local_records::local_records,
             save_settings,
             preview_reminder,
             dismiss_reminder,

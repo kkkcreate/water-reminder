@@ -672,6 +672,79 @@ mod tests {
     }
 
     #[test]
+    fn local_record_management_is_isolated_and_persistent() {
+        use crate::local_records::Operation;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut store = Store::load(dir.clone()).unwrap();
+        let mut local = store.data.clone();
+        local.add(450, today()).unwrap();
+        let mut account = local.clone();
+        account.add(700, today()).unwrap();
+        local.add(300, today()).unwrap();
+        local.settings.goal = 2300;
+        local.goals.insert(today(), 2300);
+        store.commit(local.clone()).unwrap();
+        store.data = account;
+        let mut state = State {
+            clock: Clock::new(&store.data.settings),
+            store,
+            display: "test".into(),
+            session: Some(Session::new("http://127.0.0.1:1").unwrap()),
+            local_data: Some(local.clone()),
+            restore_checked: true,
+            auth_notice: String::new(),
+            auth_retry: false,
+        };
+        let list = state.manage_local_records(Operation::List).unwrap();
+        assert_eq!(list["records"].as_array().unwrap().len(), 2);
+        assert_eq!(snapshot(&state)["localRecords"], 1);
+        assert_eq!(snapshot(&state)["localRecordCount"], 2);
+        let remove = || Operation::Remove {
+            id: local.records[0].id.clone(),
+            revision: 0,
+        };
+        let path = state.store.file.clone();
+        state.store.file = dir.join("missing/water-data.json");
+        assert!(state.manage_local_records(remove()).is_err());
+        state.store.file = path;
+        assert_eq!(state.local_data.as_ref().unwrap().total(&today()), 750);
+        state.manage_local_records(remove()).unwrap();
+        assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 300);
+        assert!(state
+            .manage_local_records(Operation::Clear {
+                count: 1,
+                revision: 0
+            })
+            .is_err());
+        assert!(state
+            .manage_local_records(Operation::Clear {
+                count: 2,
+                revision: 1
+            })
+            .is_err());
+        state
+            .manage_local_records(Operation::Clear {
+                count: 1,
+                revision: 1,
+            })
+            .unwrap();
+        assert_eq!(snapshot(&state)["localRecords"], 0);
+        assert_eq!(state.store.data.total(&today()), 1150);
+        assert!(state.local_data.as_ref().unwrap().records.is_empty());
+        state.local_data = None;
+        assert!(state.manage_local_records(Operation::List).is_err());
+        let saved = Store::load(dir.clone()).unwrap().data;
+        assert!(saved.records.is_empty());
+        assert_eq!(saved.settings.goal, 2300);
+        assert_eq!(saved.goal(&today()), 2300);
+        let backup: Data =
+            serde_json::from_slice(&std::fs::read(dir.join("water-data.json.bak")).unwrap())
+                .unwrap();
+        assert!(backup.records.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn account_saves_do_not_overwrite_local_data() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut store = Store::load(dir.clone()).unwrap();
