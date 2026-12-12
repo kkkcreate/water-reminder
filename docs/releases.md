@@ -65,17 +65,27 @@ npm run test:relaunch
 
 仅支持 Apple 芯片、macOS 12 及以上。构建机需要 Xcode Command Line Tools、Rust stable、Node.js。首次执行 `rustup target add aarch64-apple-darwin` 和 `npm ci`。
 
-- 本机试用执行 `npm run build:mac:local`。带 `-local.dmg` 后缀的文件使用临时应用签名，不可作为正式发布附件。
-- 正式发布需要在钥匙串中安装带私钥的 **Developer ID Application** 证书，通过 `security find-identity -v -p codesigning` 确认身份。将证书完整名称设为 `APPLE_SIGNING_IDENTITY`。按照 [Apple 签名和公证配置](https://v2.tauri.app/distribute/sign/macos/) 安全设置 `APPLE_API_ISSUER`、`APPLE_API_KEY` 和 `APPLE_API_KEY_PATH`，也可使用 `APPLE_ID`、`APPLE_TEAM_ID` 和存放应用专用密码的 `APPLE_PASSWORD`。
-- 更新包使用独立的 `~/.tauri/qingyin-macos-updater.key`。妥善备份该文件，迁移到其他 Mac 时沿用同一密钥。Apple 公证和客户端更新签名均需通过。
+只做本机试用时执行 `npm run build:mac:local`。该命令不生成签名更新包。发布时始终使用独立的 Mac 更新私钥 `~/.tauri/qingyin-macos-updater.key`，请加密备份，迁移到其他 Mac 时沿用同一密钥。
+
+### 直接分发
+
+当前采用应用临时签名（ad hoc）和独立的 Tauri 更新签名，可通过 GitHub 和下载页分发，无需 Apple 开发者会员。此方式没有 Apple 公证，系统可能阻止首次启动。以下命令沿用本机构建密钥的配置，换用加密密钥时应从安全存储取得口令。
 
 ```sh
 export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/qingyin-macos-updater.key"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
-npm run build:mac
+npx tauri build --target aarch64-apple-darwin --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}' &&
+  npm run test:mac:dmg -- --local --signed &&
+  node scripts/package.mjs aarch64-apple-darwin
 ```
 
-正式构建自动挂载只读映像，检查架构、应用签名、更新包签名、版本、程序一致性、Apple 公证、主界面与模拟升级后启动。单独复查用 `npm run test:mac:dmg`。
+检查会挂载只读映像，验证 arm64 架构、应用签名、更新包签名、签名版本、程序一致性、主界面与模拟升级后启动。`--signed` 不可省略。仅上传打包脚本整理的四个文件，排除 `-local.dmg` 测试副本和私钥。
+
+### 可选的 Apple 公证
+
+若要使用 Apple 公证，在钥匙串中安装带私钥的 **Developer ID Application** 证书，通过 `security find-identity -v -p codesigning` 确认身份，将证书完整名称设为 `APPLE_SIGNING_IDENTITY`。按照 [Apple 签名和公证配置](https://v2.tauri.app/distribute/sign/macos/) 安全设置 `APPLE_API_ISSUER`、`APPLE_API_KEY` 和 `APPLE_API_KEY_PATH`，也可使用 `APPLE_ID`、`APPLE_TEAM_ID` 和存放应用专用密码的 `APPLE_PASSWORD`。配置相同的 Tauri 更新签名变量，执行 `npm run build:mac`。此流程额外检查 Apple 公证，可用 `npm run test:mac:dmg` 复查。
+
+### 发布与验证
 
 使用 `macos-vX.Y.Z` 草稿，目标为已推送且验证过的 Mac 提交。上传以下附件，核对 SHA-256 后再发布。发布时使用 [`--latest=false`](https://cli.github.com/manual/gh_release_create)，保留原 Windows 下载入口。
 
