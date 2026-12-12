@@ -14,6 +14,7 @@ struct GithubFlow {
     bind_user: Option<u64>,
     started: std::time::Instant,
 }
+#[cfg(target_os = "windows")]
 fn open_browser(url: &str) -> Result<(), String> {
     let target: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
     let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
@@ -31,6 +32,18 @@ fn open_browser(url: &str) -> Result<(), String> {
         Err("无法打开默认浏览器，请检查系统设置".into())
     } else {
         Ok(())
+    }
+}
+#[cfg(target_os = "macos")]
+fn open_browser(url: &str) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("无法打开默认浏览器".into())
     }
 }
 pub struct Session {
@@ -146,7 +159,9 @@ fn restore_session(
     let saved = match session_store::load(file) {
         Ok(Some(saved)) => saved,
         Ok(None) => return Ok(None),
-        Err(error) => {
+        // 钥匙串锁定或暂时无权读取时保留凭据，允许用户稍后重试。
+        Err(session_store::ReadError::Unavailable(error)) => return Err((error, true)),
+        Err(session_store::ReadError::Invalid(error)) => {
             session_store::clear(file).map_err(|e| (e, false))?;
             return Err((error, false));
         }
@@ -187,9 +202,6 @@ pub fn restore_once(s: &mut State) {
     }
     s.restore_checked = true;
     let file = s.store.file.with_file_name("session.bin");
-    if !file.exists() {
-        return;
-    }
     let result = crate::config::server_url(&s.store.file.with_file_name("client-config.json"))
         .map_err(|e| (e, false))
         .and_then(|base| restore_session(&file, &base));
@@ -773,6 +785,7 @@ mod tests {
         assert_eq!(Store::load(dir.clone()).unwrap().data.total(&today()), 450);
         restore_once(&mut state);
         thread.join().unwrap();
+        session_store::clear(&dir.join("session.bin")).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -795,10 +808,11 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(restore_session(&file, &base), Err((_, true))));
-        assert!(file.exists());
+        assert!(session_store::load(&file).unwrap().is_some());
         assert!(matches!(restore_session(&file, &base), Err((_, false))));
-        assert!(!file.exists());
+        assert!(session_store::load(&file).unwrap().is_none());
         thread.join().unwrap();
+        session_store::clear(&dir.join("session.bin")).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -827,14 +841,22 @@ mod tests {
                 restore_session(&file, "https://new.example.test"),
                 Err((_, false))
             ));
-            assert!(!file.exists());
+            assert!(session_store::load(&file).unwrap().is_none());
         }
+        #[cfg(target_os = "windows")]
         std::fs::write(&file, b"invalid").unwrap();
+        #[cfg(target_os = "macos")]
+        security_framework::passwords::set_generic_password(
+            "com.qingyin.water.session",
+            &file.to_string_lossy(),
+            b"invalid",
+        )
+        .unwrap();
         assert!(matches!(
             restore_session(&file, "https://new.example.test"),
             Err((_, false))
         ));
-        assert!(!file.exists());
+        assert!(session_store::load(&file).unwrap().is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -20,7 +20,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html');res.end(fs.readFileSync(file));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base=`http://127.0.0.1:${server.address().port}`;
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
   const web=await browser.newPage(),errors=[];web.on('pageerror',e=>errors.push(e.message));
   await web.goto(base);await web.locator('.quick-buttons').waitFor();

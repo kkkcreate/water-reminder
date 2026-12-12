@@ -10,7 +10,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html');res.end(fs.readFileSync(file));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
   const context=await browser.newContext(),errors=[];
   // 保留真实 Service Worker 和 IndexedDB，只拦截权限询问及系统弹窗，避免打扰测试电脑。

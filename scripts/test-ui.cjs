@@ -7,7 +7,7 @@ const assert=require('node:assert/strict');
  const root=path.resolve(__dirname,'../src'),out=path.resolve(__dirname,'../dist/ui-review');fs.mkdirSync(out,{recursive:true});
  const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://localhost').pathname;const file=path.join(root,name==='/'?'index.html':name);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1240,height:860}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/js/web-bridge.js',route=>route.fulfill({contentType:'text/javascript',body:`

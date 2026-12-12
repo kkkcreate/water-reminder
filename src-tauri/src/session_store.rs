@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, io::ErrorKind, path::Path, ptr};
+use std::path::Path;
+#[cfg(target_os = "windows")]
+use std::{fs, io::ErrorKind, ptr};
+#[cfg(target_os = "windows")]
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
 
 #[derive(Serialize, Deserialize)]
@@ -9,6 +12,13 @@ pub struct SavedSession {
     pub expires_at: i64,
 }
 
+#[derive(Debug)]
+pub enum ReadError {
+    Unavailable(String),
+    Invalid(String),
+}
+
+#[cfg(target_os = "windows")]
 fn crypt(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len().try_into().map_err(|_| "登录凭据过大")?,
@@ -53,6 +63,7 @@ fn crypt(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>, String> {
     Ok(result)
 }
 
+#[cfg(target_os = "windows")]
 pub fn save(file: &Path, session: &SavedSession) -> Result<(), String> {
     let mut plain = serde_json::to_vec(session).map_err(|_| "无法保存登录凭据")?;
     let encrypted = crypt(&plain, true);
@@ -64,20 +75,26 @@ pub fn save(file: &Path, session: &SavedSession) -> Result<(), String> {
         .map_err(|_| "无法更新免登录凭据，请检查数据目录权限".into())
 }
 
-pub fn load(file: &Path) -> Result<Option<SavedSession>, String> {
+#[cfg(target_os = "windows")]
+pub fn load(file: &Path) -> Result<Option<SavedSession>, ReadError> {
     let encrypted = match fs::read(file) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err("无法读取免登录凭据，请检查数据目录权限".into()),
+        Err(_) => {
+            return Err(ReadError::Unavailable(
+                "无法读取免登录凭据，请检查数据目录权限".into(),
+            ))
+        }
     };
-    let mut plain = crypt(&encrypted, false)?;
+    let mut plain = crypt(&encrypted, false).map_err(ReadError::Invalid)?;
     let parsed = serde_json::from_slice::<SavedSession>(&plain);
     plain.fill(0);
     parsed
         .map(Some)
-        .map_err(|_| "免登录凭据损坏，请重新登录".into())
+        .map_err(|_| ReadError::Invalid("免登录凭据损坏，请重新登录".into()))
 }
 
+#[cfg(target_os = "windows")]
 pub fn clear(file: &Path) -> Result<(), String> {
     match fs::remove_file(file) {
         Ok(()) => Ok(()),
@@ -86,7 +103,7 @@ pub fn clear(file: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
     #[test]
@@ -112,5 +129,81 @@ mod tests {
         clear(&file).unwrap();
         assert!(load(&file).unwrap().is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(target_os = "macos")]
+const SERVICE: &str = "com.qingyin.water.session";
+
+#[cfg(target_os = "macos")]
+pub fn save(file: &Path, session: &SavedSession) -> Result<(), String> {
+    let mut bytes = serde_json::to_vec(session).map_err(|e| e.to_string())?;
+    let result = security_framework::passwords::set_generic_password(
+        SERVICE,
+        &file.to_string_lossy(),
+        &bytes,
+    );
+    bytes.fill(0);
+    result.map_err(|_| "无法保存登录凭据，请允许轻饮访问钥匙串".into())
+}
+#[cfg(target_os = "macos")]
+pub fn load(file: &Path) -> Result<Option<SavedSession>, ReadError> {
+    let mut bytes =
+        match security_framework::passwords::get_generic_password(SERVICE, &file.to_string_lossy())
+        {
+            Ok(bytes) => bytes,
+            Err(e) if e.code() == -25300 => return Ok(None),
+            Err(_) => {
+                return Err(ReadError::Unavailable(
+                    "暂时无法读取登录凭据，请检查钥匙串权限后重新连接".into(),
+                ))
+            }
+        };
+    let result = serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| ReadError::Invalid("登录凭据损坏，请重新登录".into()));
+    bytes.fill(0);
+    result
+}
+#[cfg(target_os = "macos")]
+pub fn clear(file: &Path) -> Result<(), String> {
+    match security_framework::passwords::delete_generic_password(SERVICE, &file.to_string_lossy()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.code() == -25300 => Ok(()),
+        Err(_) => Err("无法清除登录凭据，请检查钥匙串权限".into()),
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+
+    #[test]
+    fn keychain_session_replacement_and_clear() {
+        // 使用唯一钥匙串账户，不读取或覆盖真实登录凭据。
+        let file =
+            std::env::temp_dir().join(format!("qingyin-keychain-test-{}", uuid::Uuid::new_v4()));
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = clear(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(file.clone());
+        assert!(load(&file).unwrap().is_none());
+        let mut session = SavedSession {
+            server: "https://example.test".into(),
+            token: "test-session-one".into(),
+            expires_at: 123,
+        };
+        save(&file, &session).unwrap();
+        assert!(!file.exists(), "凭据不应写入明文文件");
+        assert_eq!(load(&file).unwrap().unwrap().token, session.token);
+        session.token = "test-session-two".into();
+        save(&file, &session).unwrap();
+        assert_eq!(load(&file).unwrap().unwrap().token, session.token);
+        clear(&file).unwrap();
+        clear(&file).unwrap();
+        assert!(load(&file).unwrap().is_none());
     }
 }

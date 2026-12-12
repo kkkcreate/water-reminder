@@ -15,7 +15,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   const file=path.join(root,u.pathname==='/'?'index.html':u.pathname);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);return res.end();}
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':file.endsWith('.ico')?'image/x-icon':'text/html');res.end(fs.readFileSync(file));
  });
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({channel:'msedge',headless:true});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1240,height:860}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base);await page.locator('.quick-buttons').waitFor();
@@ -55,9 +55,11 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
    }}};
   },{data,latest});
   await native.goto(base);await native.locator('nav [data-page="download"]').click();await native.getByText('v3.3.0',{exact:true}).waitFor();await native.locator('#check-update').click();await native.locator('#download-update').waitFor();
+  assert.equal(await native.locator('.platform-downloads,.release-link').count(),0);
   assert.equal(await native.locator('#update-dialog,.update-changes').count(),0);
   await native.evaluate(()=>testFail(true));await native.locator('#download-update').click();await native.getByText('签名校验失败',{exact:true}).waitFor();assert.equal(await native.locator('#install-update').count(),0);
-  await native.evaluate(()=>testFail(false));await native.locator('#check-update').click();await native.locator('#download-update').click();await native.locator('#install-update').click();assert.equal(await native.evaluate(()=>testInstalled()),1);assert.equal(await native.locator('#update-dialog,.update-changes').count(),0);
+  await native.evaluate(()=>testFail(false));await native.locator('#check-update').click();await native.locator('#download-update').click();await native.locator('#install-update').click();assert.equal(await native.evaluate(()=>testInstalled()),1);assert.equal(await native.locator('.platform-downloads,.release-link').count(),0);
+  assert.equal(await native.locator('#update-dialog,.update-changes').count(),0);
   await native.locator('nav [data-page="account"]').click();await native.locator('#github-login').click();await native.locator('#github-unlink').waitFor();assert.equal(await native.locator('#auth-form').count(),0);
   const profile=await browser.newPage({viewport:{width:1440,height:900}});profile.on('pageerror',e=>errors.push(e.message));
   await profile.addInitScript(data=>{let snapshot={...data,account:{user:{id:4,nickname:'小林',email:'lin@example.test',githubLogin:''}},localRecords:0};window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{if(command==='get_state')return snapshot;if(command==='cloud_action'){if(args.action==='providers')return {github:true};if(args.action==='github_start'){if(!args.value.bind)throw Error('应发起绑定');return {pending:true};}if(args.action==='github_finish'){snapshot.account.user.githubLogin='xiaolin';return snapshot;}return snapshot;}return snapshot;}}};},data);

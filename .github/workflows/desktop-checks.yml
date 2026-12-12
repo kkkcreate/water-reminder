@@ -1,0 +1,46 @@
+name: Desktop checks
+on:
+  push:
+    branches: [main, feature/cloud-multiuser, codex/macos-desktop]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: 检查网页平台推荐和客户端隔离
+        run: npm run test:download-platforms
+        env:
+          PLAYWRIGHT_CHANNEL: chrome
+      - name: 构建并验证 Mac arm64 测试映像
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin
+          npm run build:mac:local
+      - name: 检查 Windows 程序与更新后启动
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npx tauri build --no-bundle
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item src-tauri/target/release/qingyin.exe "dist/qingyin-$version.exe"
+          npm run test:smoke
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run test:relaunch

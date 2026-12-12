@@ -2775,12 +2775,15 @@ dependencies = [
 
 [[package]]
 name = "qingyin"
-version = "3.9.10"
+version = "3.10.0"
 dependencies = [
+ "cc",
  "chrono",
+ "plist",
  "reqwest",
  "rfd",
  "rustls",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

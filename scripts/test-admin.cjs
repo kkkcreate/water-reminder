@@ -10,7 +10,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const browser=await chromium.launch({channel:'msedge',headless:true});
+ const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1440,height:920}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));

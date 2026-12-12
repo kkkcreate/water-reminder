@@ -85,6 +85,7 @@ fn snapshot(s: &State) -> serde_json::Value {
         .unwrap_or(0));
     v["runtime"]["authNotice"] = serde_json::json!(s.auth_notice);
     v["runtime"]["authRetry"] = serde_json::json!(s.auth_retry);
+    v["runtime"]["platform"] = serde_json::json!(std::env::consts::OS);
     v
 }
 fn publish(app: &tauri::AppHandle) {
@@ -359,7 +360,9 @@ fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
     }
     let bounds_error = app
         .get_webview_window("floating-ball")
-        .and_then(|window| ball_bounds::smoke_check(&window).err());
+        .ok_or_else(|| "悬浮球窗口未创建".to_string())
+        .and_then(|window| ball_bounds::smoke_check(&window))
+        .err();
     let ok = ok && bounds_error.is_none();
     let message = bounds_error.unwrap_or(message);
     let expected_visible = std::env::args().any(|arg| arg == "--expect-update-visible");
@@ -374,7 +377,7 @@ fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
     };
     let _ = fs::write(
         std::env::temp_dir().join("qingyin-rust-smoke/ui-result.json"),
-        serde_json::json!({"ok":ok,"message":message}).to_string(),
+        serde_json::json!({"ok":ok,"message":message,"version":app.package_info().version.to_string(),"arch":std::env::consts::ARCH}).to_string(),
     );
     app.exit(if ok { 0 } else { 1 });
 }
@@ -438,8 +441,7 @@ fn main() {
     let dir = if smoke {
         std::env::temp_dir().join("qingyin-rust-smoke")
     } else {
-        std::path::PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA"))
-            .join("water-reminder")
+        platform::data_directory().expect("无法确定应用数据目录")
     };
     let store = match Store::load(dir) {
         Ok(s) => s,
@@ -501,26 +503,37 @@ fn main() {
         ])
         .setup(move |app| {
             let quit = MenuItem::with_id(app, "quit", "退出轻饮", true, None::<&str>)?;
+            #[cfg(target_os = "macos")]
+            let menu = {
+                let show = MenuItem::with_id(app, "show", "打开轻饮", true, None::<&str>)?;
+                Menu::with_items(app, &[&show, &quit])?
+            };
+            #[cfg(target_os = "windows")]
             let menu = Menu::with_items(app, &[&quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("轻饮 · 记得喝水")
                 .menu(&menu)
-                .show_menu_on_left_click(false)
+                .show_menu_on_left_click(cfg!(target_os = "macos"))
                 .on_menu_event(|app, e| {
+                    if e.id.as_ref() == "show" {
+                        show_main(app);
+                    }
                     if e.id.as_ref() == "quit" {
                         app.exit(0);
                     }
                 })
                 .on_tray_icon_event(|tray, e| {
-                    if matches!(
-                        e,
-                        TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        }
-                    ) {
+                    if cfg!(target_os = "windows")
+                        && matches!(
+                            e,
+                            TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            }
+                        )
+                    {
                         show_main(tray.app_handle());
                     }
                 })
@@ -529,8 +542,8 @@ fn main() {
             {
                 let state = app.state::<Shared>();
                 let mut s = state.lock().unwrap();
-                s.store.data.settings.auto_start = platform::is_autostart();
-                if s.store.data.settings.auto_start && !smoke {
+                s.store.data.settings.auto_start = !smoke && platform::is_autostart();
+                if s.store.data.settings.auto_start {
                     platform::autostart(true)?;
                 }
             }
@@ -619,6 +632,12 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("轻饮运行失败");
+        .build(tauri::generate_context!())
+        .expect("轻饮运行失败")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Reopen { .. }) {
+                show_main(_app);
+            }
+        });
 }

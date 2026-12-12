@@ -5,3 +5,6 @@
 *.log
 .DS_Store
 Thumbs.db
+*.key
+*.p8
+*.p12

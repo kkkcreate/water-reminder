@@ -6,7 +6,7 @@
 
 「偏好设置」和「软件更新」中的开关共用本机 `update-settings.json`，修改后立即保存，不同步到账户其他设备。自动检查失败不弹出打断窗口；不通过签名校验的安装包不能安装。
 
-成功升级并重新打开后，弹出「更新完成」，列出本次安装版本的更新内容。发布时需同步维护 `config/release-notes.json` 的版本号和说明；说明编译到安装包中，无需联网，也不会误显示服务器上尚未安装的更高版本说明；内容以纯文本渲染，不执行 HTML。点击「开始使用」或 Escape 确认后不再重复展示。版本记录从 3.5.0 起保存在 `last-version.txt`；首次安装不弹更新完成提示。旧客户端需先升级到 3.5.2，后续更新才不再出现旧版的更新前弹窗。
+成功升级并重新打开后，弹出「更新完成」，列出本次安装版本的更新内容。发布时需维护当前平台的版本号和说明；说明编译到安装包中，无需联网，也不会误显示服务器上尚未安装的更高版本说明；内容以纯文本渲染，不执行 HTML。点击「开始使用」或 Escape 确认后不再重复展示。版本记录从 3.5.0 起保存在 `last-version.txt`；首次安装不弹更新完成提示。旧客户端需先升级到 3.5.2，后续更新才不再出现旧版的更新前弹窗。
 
 3.9.3 起通过 `/api/releases/watch` 长轮询接收版本通知。服务端部署后网页会发现版本变化；桌面正式 Release 的服务端缓存最长两分钟，发现后立即通知客户端。客户端自动更新关闭时仅提示，不自动下载。网页只提示用户刷新，不强制重载；离线期间在恢复连接后补检查。旧版需先升级一次才能接收该通知。
 
@@ -16,21 +16,72 @@
 
 3.9.9 起「最新版本」直接响应服务端版本通知，不依赖检查或下载完成；关闭自动更新也会刷新版本号。重新进入更新页会静默查询版本详情，旧版本的发布日期不会与新版本号混用。
 
-发布前同步修改 `src/index.html` 的 `qingyin-version`、服务端 `internal/api/release_watch.go` 的 `applicationVersion`、`package.json`、`package-lock.json`、`src-tauri/Cargo.toml` 和 `src-tauri/tauri.conf.json` 的版本，运行测试并构建。Tauri 更新公钥存于 `src-tauri/tauri.conf.json`；私钥必须保存在仓库外，备份到安全位置，不能提交至开源仓库或上传为 Release 附件。丢失或更换私钥会导致旧客户端无法验证后续更新。
+## 独立发布与共用后台
+
+Windows 和 Mac 共用 `config/client.json` 指向的服务、账户和云端数据。任一系统可单独发布，同号也不会覆盖另一个平台的 Release。无需在发 Mac 时构建 Windows 安装包，反之亦然。
+
+| 项目 | Windows x64 | macOS arm64 |
+| --- | --- | --- |
+| 版本和更新公钥 | `src-tauri/tauri.conf.json` | `src-tauri/tauri.macos.conf.json` |
+| 更新说明 | `config/release-notes.json` | `config/release-notes.macos.json` |
+| GitHub 标签 | `vX.Y.Z` | `macos-vX.Y.Z` |
+| 通知参数 | `platform=desktop` | `platform=macos` |
+| 应用内更新接口 | `/api/updates/windows-x86_64` | `/api/updates/darwin-aarch64` |
+
+[Tauri 按平台合并配置](https://v2.tauri.app/reference/config/)。每次仅更新目标平台的版本和说明。Cargo 版本用于源码包，应用内显示、签名和附件使用实际 Tauri 版本。共用网页变更时，保持 `src/index.html` 的 `qingyin-version`、`package.json`、`package-lock.json` 和服务端 `internal/api/release_watch.go` 的 `applicationVersion` 一致。执行 `npm run sync:web -- ../water-reminder-server/web` 后提交后端变更。单独更新桌面版时无需改变网页版本。
+
+网页通过 `/api/releases/desktop` 读取 `downloads.windows`、`downloads.macos` 的各自版本、日期和链接。顶层字段沿用 Windows 格式，兼容旧客户端。新版客户端用 `?platform=windows` 或 `?platform=macos` 获取单一系统的信息。未发布的平台返回 204，网页显示「暂未发布」。通知和更新接口仅返回当前系统具备更新包和签名的版本。
+
+## 授权与检查
+
+在构建机本地通过 [GitHub CLI](https://cli.github.com/manual/gh_auth_login) 登录。后端生产发布工作流要求使用 `kkkcreate`。如果环境中的旧令牌无效，先在当前终端取消这两个变量，防止覆盖已登录的账号。
+
+```sh
+unset GH_TOKEN GITHUB_TOKEN
+gh auth login --hostname github.com --git-protocol https --web --scopes workflow
+gh auth setup-git --hostname github.com
+gh api user --jq .login
+```
+
+使用不带令牌的 HTTPS 仓库地址。两个系统分别保管各自的[更新签名私钥](https://v2.tauri.app/plugin/updater/)。私钥只保留在仓库外的受保护文件和安全备份中，绝不提交、上传为附件或粘贴到聊天。发布后更换某个平台的密钥会影响使用旧公钥的该平台客户端。
+
+发布前运行 `npm test`、`npm run test:download-platforms`、`npm run test:distribution`、`npm run test:updates`、`npm run test:release-watch`，以及受影响的其他测试。`.github/workflows/desktop-checks.yml` 用隔离的测试构建检查两个系统，不持有正式私钥，不发布版本。
+
+## Windows
+
+在 Windows 构建机沿用原来的 Windows 更新密钥。
 
 ```powershell
 $env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE/.tauri/qingyin-updater.key"
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
 npm run build
+npm run test:smoke
+npm run test:relaunch
 ```
 
-构建生成 MSI 及 `.sig` 签名，`scripts/package.mjs` 自动整理到 `dist` 并生成 SHA256SUMS。GitHub 正式 Release 使用 `vX.Y.Z` 标签，上传：
+使用 `vX.Y.Z` 草稿上传 `qingyin-X.Y.Z-windows-x64.msi`、同名 `.msi.sig`、`qingyin-X.Y.Z.exe` 和 `SHA256SUMS-vX.Y.Z.txt`。确认附件完整再发布。Tauri 更新签名和 Windows Authenticode 分别验证更新包与程序身份。
 
-- `qingyin-X.Y.Z-windows-x64.msi`
-- `qingyin-X.Y.Z-windows-x64.msi.sig`
-- `qingyin-X.Y.Z.exe`
-- `SHA256SUMS-vX.Y.Z.txt`
+## macOS
 
-先上传全部文件至草稿 Release，再发布，防止下载服务读到尚未完整上传的版本。后端 `/api/releases/desktop` 供网页下载；`/api/updates/windows-x86_64` 供 Tauri 检查版本。客户端只接受本仓库的正式 MSI 地址，并由 Tauri 验证发布签名后安装。此签名用于应用内更新验证，与 Windows Authenticode 代码签名证书不同。
+仅支持 Apple 芯片、macOS 12 及以上。构建机需要 Xcode Command Line Tools、Rust stable、Node.js。首次执行 `rustup target add aarch64-apple-darwin` 和 `npm ci`。
 
-本地验证：`npm test`、`npm run test:ui`、`npm run test:web`、`npm run test:admin`、`npm run test:distribution`、`npm run test:updates`；构建后运行 `npm run test:smoke`，使用独立测试目录，不覆盖真实用户记录。
+- 本机试用执行 `npm run build:mac:local`。带 `-local.dmg` 后缀的文件使用临时应用签名，不可作为正式发布附件。
+- 正式发布需要在钥匙串中安装带私钥的 **Developer ID Application** 证书，通过 `security find-identity -v -p codesigning` 确认身份。将证书完整名称设为 `APPLE_SIGNING_IDENTITY`。按照 [Apple 签名和公证配置](https://v2.tauri.app/distribute/sign/macos/) 安全设置 `APPLE_API_ISSUER`、`APPLE_API_KEY` 和 `APPLE_API_KEY_PATH`，也可使用 `APPLE_ID`、`APPLE_TEAM_ID` 和存放应用专用密码的 `APPLE_PASSWORD`。
+- 更新包使用独立的 `~/.tauri/qingyin-macos-updater.key`。妥善备份该文件，迁移到其他 Mac 时沿用同一密钥。Apple 公证和客户端更新签名均需通过。
+
+```sh
+export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/qingyin-macos-updater.key"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
+npm run build:mac
+```
+
+正式构建自动挂载只读映像，检查架构、应用签名、更新包签名、版本、程序一致性、Apple 公证、主界面与模拟升级后启动。单独复查用 `npm run test:mac:dmg`。
+
+使用 `macos-vX.Y.Z` 草稿，目标为已推送且验证过的 Mac 提交。上传以下附件，核对 SHA-256 后再发布。发布时使用 [`--latest=false`](https://cli.github.com/manual/gh_release_create)，保留原 Windows 下载入口。
+
+- `qingyin-X.Y.Z-macos-arm64.dmg`
+- `qingyin-X.Y.Z-macos-arm64.app.tar.gz`
+- `qingyin-X.Y.Z-macos-arm64.app.tar.gz.sig`
+- `SHA256SUMS-macos-vX.Y.Z.txt`
+
+首次上线先按后端仓库 `docs/automatic-deployment.md` 部署支持分平台查询的共用后台。验证生产 `/api/health` 和网页资源。桌面版发布后，在最长两分钟缓存刷新后分别核对网页下载地址、客户端更新接口和两个系统的版本，确保另一平台保持原状。

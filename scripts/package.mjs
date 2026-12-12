@@ -2,24 +2,42 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { desktopRelease } from './desktop-release.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = path.join(root, 'dist');
-const release = path.join(root, 'src-tauri', 'target', 'release');
-const installers = path.join(release, 'bundle', 'msi');
-const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-const notes = JSON.parse(await readFile(path.join(root, 'config', 'release-notes.json'), 'utf8'));
-if (notes.version !== version || !Array.isArray(notes.notes) || !notes.notes.length || notes.notes.some(note => typeof note !== 'string' || !note.trim())) throw new Error('请为本次发布填写对应版本的更新说明。');
-const files = (await readdir(installers)).filter(file => file.endsWith('.msi') && file.includes(`_${version}_`));
-if (!files.length) throw new Error('未找到 MSI 安装包，请先完成 Tauri 构建。');
+const { version, tag } = desktopRelease();
+const target = process.argv[2] || '';
+const mac = process.platform === 'darwin';
+if (mac && target !== 'aarch64-apple-darwin') throw new Error('Mac 正式版请使用 npm run build:mac 构建 arm64 安装包');
+if (!mac && target) throw new Error('不支持的构建目标');
+const release = path.join(root, 'src-tauri', 'target', target, 'release');
+const sources = [];
+if (mac) {
+  const prefix = `qingyin-${version}-macos-arm64`;
+  const archive = path.join(release, 'bundle', 'macos', '轻饮.app.tar.gz');
+  sources.push(
+    [path.join(release, 'bundle', 'dmg', `轻饮_${version}_aarch64.dmg`), prefix + '.dmg'],
+    [archive, prefix + '.app.tar.gz'],
+    [archive + '.sig', prefix + '.app.tar.gz.sig']
+  );
+} else {
+  const installers = path.join(release, 'bundle', 'msi');
+  const files = (await readdir(installers)).filter(file => file.endsWith('.msi') && file.includes(`_${version}_x64_`));
+  if (files.length !== 1) throw new Error('未找到唯一的当前版本 Windows x64 安装包');
+  const msi = path.join(installers, files[0]);
+  const name = `qingyin-${version}-windows-x64.msi`;
+  sources.push([path.join(release, 'qingyin.exe'), `qingyin-${version}.exe`], [msi, name], [msi + '.sig', name + '.sig']);
+  await mkdir(output, { recursive: true });
+  await copyFile(msi, path.join(output, files[0]));
+}
+const sums = [];
+for (const [file, name] of sources) {
+  const data = await readFile(file);
+  if (!data.length) throw new Error('发布文件为空 ' + name);
+  sums.push(`${createHash('sha256').update(data).digest('hex')}  ${name}`);
+}
 await mkdir(output, { recursive: true });
-await copyFile(path.join(release, 'qingyin.exe'), path.join(output, `qingyin-${version}.exe`));
-for (const file of files) await copyFile(path.join(installers, file), path.join(output, file));
-const installer=`qingyin-${version}-windows-x64.msi`;
-await copyFile(path.join(installers,files[0]),path.join(output,installer));
-await copyFile(path.join(installers,files[0]+'.sig'),path.join(output,installer+'.sig'));
-const names=[`qingyin-${version}.exe`,installer,installer+'.sig'];
-const sums=[];
-for(const name of names)sums.push(`${createHash('sha256').update(await readFile(path.join(output,name))).digest('hex')}  ${name}`);
-await writeFile(path.join(output,`SHA256SUMS-v${version}.txt`),sums.join('\n')+'\n');
-console.log('发布文件已整理至 dist/');
+for (const [file, name] of sources) await copyFile(file, path.join(output, name));
+await writeFile(path.join(output, `SHA256SUMS-${tag}.txt`), sums.join('\n') + '\n');
+console.log(`${tag} 的发布附件已整理至 dist/`);

@@ -39,7 +39,7 @@ const assert=require('node:assert/strict');
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
- let context;const open=async()=>{context=await chromium.launchPersistentContext(profile,{channel:'msedge',headless:true,viewport:{width:1240,height:860}});const page=await context.newPage();await page.goto(url);await page.waitForSelector('.quick-buttons');return page;};
+ let context;const open=async()=>{context=await chromium.launchPersistentContext(profile,{channel:require('./browser-channel.cjs'),headless:true,viewport:{width:1240,height:860}});const page=await context.newPage();await page.goto(url);await page.waitForSelector('.quick-buttons');return page;};
  try{
   let page=await open();assert.equal(await page.locator('#page-title').textContent(),'今日饮水');assert.equal(await page.evaluate(async()=>(await water.getState()).account),null);
   await page.locator('[data-add="450"]').click();await page.waitForFunction(async()=>(await water.getState()).records.length===1);
