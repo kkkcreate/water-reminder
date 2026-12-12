@@ -23,27 +23,38 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   await page.locator('nav [data-page="leaderboard"]').click();await page.getByText('1.5 L',{exact:true}).waitFor();await page.getByText('450 ml',{exact:true}).waitFor();assert.equal(await page.locator('.is-me').count(),0);
   for(const period of ['week','month','year']){await page.locator(`[data-ranking="${period}"]`).click();await page.getByText('小林',{exact:true}).waitFor();}
   await page.locator('#ranking-next').click();await page.getByText('2 / 2',{exact:true}).waitFor();assert.deepEqual(rankingCalls.slice(0,4),['day','week','month','year']);
-  for(const name of ['stats','calendar','settings','leaderboard']){await page.locator('nav [data-page="'+name+'"]').click();assert.equal(new URL(page.url()).searchParams.get('page'),name);await page.reload();await page.locator('#content[data-page="'+name+'"]').waitFor();}
+  for(const name of ['stats','calendar','settings','leaderboard','sync']){await page.locator('nav [data-page="'+name+'"]').click();assert.equal(new URL(page.url()).searchParams.get('page'),name);await page.reload();await page.locator('#content[data-page="'+name+'"]').waitFor();}
   await page.locator('nav [data-page="stats"]').click();await page.locator('nav [data-page="settings"]').click();await page.goBack();await page.locator('#content[data-page="stats"]').waitFor();await page.goForward();await page.locator('#content[data-page="settings"]').waitFor();
   await page.locator('nav [data-page="download"]').click();await page.locator('.release-link').waitFor();assert.equal(await page.locator('.release-link').getAttribute('href'),latest.url);assert.equal(await page.locator('.release-notes script').count(),0);
   await page.screenshot({path:path.join(out,'web-download.png'),fullPage:true});failure=true;await page.locator('#check-update').click();await page.getByText('版本服务暂不可用',{exact:true}).waitFor();failure=false;await page.locator('#check-update').click();await page.locator('.release-error').waitFor({state:'hidden'});
   await page.locator('nav [data-page="account"]').click();await page.waitForTimeout(150);assert.equal(await page.locator('#github-login').count(),0);githubEnabled=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await page.getByRole('button',{name:'使用 GitHub 登录',exact:true}).waitFor();
   const layout=await page.evaluate(()=>{const github=document.querySelector('#github-login').getBoundingClientRect(),email=document.querySelector('[name="email"]').getBoundingClientRect();return {width:Math.abs(github.width-email.width)<1,left:Math.abs(github.left-email.left)<1,above:github.bottom<email.top};});assert.deepEqual(layout,{width:true,left:true,above:true});await page.screenshot({path:path.join(out,'login.png'),fullPage:true});
-  await page.locator('[data-auth-mode="register"]').click();await page.locator('[name="username"]').waitFor();await page.locator('[data-auth-mode="login"]').click();await page.locator('[data-auth-mode="reset_password"]').click();assert.equal(await page.locator('#github-auth').count(),0);await page.locator('[data-auth-mode="login"]').click();assert.equal(await page.locator('input[name="rememberMe"]').isChecked(),true);
+  await page.locator('[data-auth-mode="register"]').click();await page.locator('[name="username"]').waitFor();assert.equal(await page.locator('#github-auth,#github-login,.auth-divider').count(),0,'注册页不显示 GitHub 登录或分隔线');
+  const password=page.locator('#auth-form [name=password]'),confirmation=page.locator('#auth-form [name=confirmPassword]');
+  await password.fill('test-password-123');await confirmation.fill('test-password-123');
+  assert.equal(await password.getAttribute('type'),'password');assert.equal(await confirmation.getAttribute('type'),'password');
+  await page.evaluate(()=>{window.visibilitySubmits=0;document.querySelector('#auth-form').noValidate=true;document.querySelector('#auth-form').addEventListener('submit',()=>visibilitySubmits++);});
+  await page.getByRole('button',{name:'显示密码',exact:true}).click();assert.equal(await password.getAttribute('type'),'text');assert.equal(await confirmation.getAttribute('type'),'password');
+  assert.equal(await page.getByRole('button',{name:'隐藏密码',exact:true}).getAttribute('aria-pressed'),'true');
+  await page.getByRole('button',{name:'显示确认密码',exact:true}).click();assert.equal(await confirmation.getAttribute('type'),'text');
+  await page.getByRole('button',{name:'隐藏密码',exact:true}).click();await page.getByRole('button',{name:'隐藏确认密码',exact:true}).click();
+  assert.equal(await password.inputValue(),'test-password-123');assert.equal(await confirmation.inputValue(),'test-password-123');assert.equal(await page.evaluate(()=>visibilitySubmits),0,'切换可见性不能提交注册');
+  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(out,'register-password-visibility.png'),fullPage:true});await page.setViewportSize({width:1240,height:860});
+  await page.reload();await page.locator('[name="username"]').waitFor();assert.equal(await page.locator('#github-auth,#github-login,.auth-divider').count(),0,'刷新注册页后仍不显示 GitHub');assert.equal(await page.locator('#auth-form [name=password]').getAttribute('type'),'password');assert.equal(await page.locator('#auth-form [name=confirmPassword]').getAttribute('type'),'password');await page.locator('[data-auth-mode="login"]').click();await page.locator('#github-login').waitFor();await page.locator('[data-auth-mode="reset_password"]').click();assert.equal(await page.locator('#github-auth').count(),0);await page.locator('[data-auth-mode="login"]').click();assert.equal(await page.locator('input[name="rememberMe"]').isChecked(),true);
   const native=await browser.newPage({viewport:{width:1240,height:860}});native.on('pageerror',e=>errors.push(e.message));
   await native.addInitScript(({data,latest})=>{
-   let installed=0,failed=false,polls=0;window.testInstalled=()=>installed;window.testFail=value=>failed=value;
+   let installed=0,failed=false,polls=0,ready=false;window.testInstalled=()=>installed;window.testFail=value=>failed=value;
    window.__TAURI__={event:{listen:async()=>()=>{}},core:{invoke:async(command,args)=>{
     if(command==='get_state')return structuredClone(data);
     if(command==='cloud_action'){if(args.action==='providers')return {github:true};if(args.action==='github_start')return {pending:true};if(args.action==='github_finish'){polls++;if(polls<2)return {pending:true};return {...data,account:{user:{id:3,nickname:'GitHub用户',email:'',githubLogin:'octocat'}},localRecords:0};}if(args.action==='migration_preview')return {...data,account:{user:{id:3,nickname:'GitHub用户',email:'',githubLogin:'octocat'}},localRecords:0};return data;}
     if(command==='update_status')return {currentVersion:'3.3.0'};
-    if(command==='check_update')return {currentVersion:'3.3.0',latest,available:true};
-    if(command==='download_update'){if(failed)throw '签名校验失败';return;}
+    if(command==='check_update')return {currentVersion:'3.3.0',latest,available:true,ready};
+    if(command==='download_update'){if(failed)throw '签名校验失败';ready=true;return;}
     if(command==='install_update'){installed++;return;}
     throw Error(command);
    }}};
   },{data,latest});
-  await native.goto(base);await native.locator('nav [data-page="download"]').click();await native.getByText('v3.3.0',{exact:true}).waitFor();await native.locator('#download-update').waitFor();
+  await native.goto(base);await native.locator('nav [data-page="download"]').click();await native.getByText('v3.3.0',{exact:true}).waitFor();await native.locator('#check-update').click();await native.locator('#download-update').waitFor();
   assert.equal(await native.locator('#update-dialog,.update-changes').count(),0);
   await native.evaluate(()=>testFail(true));await native.locator('#download-update').click();await native.getByText('签名校验失败',{exact:true}).waitFor();assert.equal(await native.locator('#install-update').count(),0);
   await native.evaluate(()=>testFail(false));await native.locator('#check-update').click();await native.locator('#download-update').click();await native.locator('#install-update').click();assert.equal(await native.evaluate(()=>testInstalled()),1);assert.equal(await native.locator('#update-dialog,.update-changes').count(),0);

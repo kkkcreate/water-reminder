@@ -3,13 +3,14 @@ const $ = id => document.getElementById(id);
 function pageFromUrl(){
  if(window.__TAURI__)return 'today';
  const query=new URLSearchParams(location.search),name=query.get('page');
- if(['today','stats','calendar','leaderboard','account','settings','download'].includes(name))return name;
+ if(['today','stats','calendar','leaderboard','account','sync','settings','download'].includes(name))return name;
  return query.has('account')?'account':query.has('download')?'download':'today';
 }
 function syncPageUrl(replace=false){
  if(window.water.desktop)return;
  const url=new URL(location.href);url.searchParams.delete('account');url.searchParams.delete('download');url.searchParams.set('page',page);url.hash='';
  if(page==='account'&&authMode!=='login')url.searchParams.set('auth',authMode);else url.searchParams.delete('auth');
+ url.searchParams.delete('section');
  if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);
 }
 function navigatePage(next){page=next;syncPageUrl();render();}
@@ -61,7 +62,7 @@ function statsPage() {
     for (const d of data) { const k=d.day.slice(0,7);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(d); }
     plotted=[...groups].map(([k,list])=>({day:k,label:`${Number(k.slice(5))}月`,amount:list.reduce((s,d)=>s+d.amount,0),goal:list.some(d=>d.goal!==null)?list.reduce((s,d)=>s+(d.goal||0),0):null}));
   }
-  return `<div class="stats-head"><div><h2>饮水统计</h2><div class="subtitle">${data[0].day} — ${key()}</div></div><div class="tabs">${[[7,'近一周'],[30,'近一月'],[365,'近一年']].map(([n,t])=>`<button data-period="${n}" class="${period===n?'active':''}">${t}</button>`).join('')}</div></div><div class="metrics">${[['累计饮水',num(sum),'ml'],['日均饮水',num(tracked.length?Math.round(sum/tracked.length):0),'ml'],['达标天数',met,'天'],['目标达成率',`${tracked.length?Math.round(met/tracked.length*100):0}%`,'']].map(([label,value,unit])=>`<section class="card metric"><label>${label}</label><strong>${value}</strong><small>${unit}</small></section>`).join('')}</div><section class="card stats-chart"><div class="card-heading"><h2>${period===365?'月度饮水趋势':'每日饮水趋势'}</h2></div>${chart(plotted,true)}</section><section class="card"><h2>每日明细</h2><div class="table-scroll"><table class="day-table"><thead><tr><th>日期</th><th>饮水量</th><th>当日目标</th><th>完成情况</th></tr></thead><tbody>${data.slice().reverse().map(d=>`<tr><td>${d.day}</td><td>${num(d.amount)} ml</td><td>${d.goal===null?'—':`${d.goal} ml`}</td><td>${d.goal===null?'未开始记录':d.amount>=d.goal?'✓ 已达标':`${Math.round(d.amount/d.goal*100)}% · 未达标`}</td></tr>`).join('')}</tbody></table></div></section>`;
+  return `<div class="stats-head"><div><h2>饮水统计</h2><div class="subtitle">${data[0].day} — ${key()}</div></div><div class="tabs">${[[7,'近一周'],[30,'近一月'],[365,'近一年']].map(([n,t])=>`<button data-period="${n}" class="${period===n?'active':''}">${t}</button>`).join('')}</div></div><div class="metrics">${[['累计饮水',...volume(sum).split(' ')],['日均饮水',...volume(tracked.length?Math.round(sum/tracked.length):0).split(' ')],['达标天数',met,'天'],['目标达成率',`${tracked.length?Math.round(met/tracked.length*100):0}%`,'']].map(([label,value,unit])=>`<section class="card metric"><label>${label}</label><strong>${value}${unit?`<small>${unit}</small>`:''}</strong></section>`).join('')}</div><section class="card stats-chart"><div class="card-heading"><h2>${period===365?'月度饮水趋势':'每日饮水趋势'}</h2></div>${chart(plotted,true)}</section><section class="card"><h2>每日明细</h2><div class="table-scroll"><table class="day-table"><thead><tr><th>日期</th><th>饮水量</th><th>当日目标</th><th>完成情况</th></tr></thead><tbody>${data.slice().reverse().map(d=>`<tr><td>${d.day}</td><td>${num(d.amount)} ml</td><td>${d.goal===null?'—':`${d.goal} ml`}</td><td>${d.goal===null?'未开始记录':d.amount>=d.goal?'✓ 已达标':`${Math.round(d.amount/d.goal*100)}% · 未达标`}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
 function calendarPage() {
   const first=(month.getDay()+6)%7,count=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -127,12 +128,12 @@ function bindSettings() {
  $('import').onclick=()=>run(async()=>{if(await window.water.import()){state=await window.water.getState();render();}});
 }
 function render() {
-  const titles={download:[window.water.desktop?'软件更新':'软件下载',''],account:['账户与同步','登录账户，记录每一杯水。'],leaderboard:['饮水排行榜','一起养成习惯，按照自身需要饮水。'],today:['今日饮水','不必一口气完成，小口慢饮就很好。'],stats:['饮水趋势','回看每一天，发现坚持带来的变化。'],calendar:['饮水日历','把认真照顾自己的日子，一一记下来。'],settings:['偏好设置','找到最适合你的补水节奏。']};
+  const titles={download:[window.water.desktop?'软件更新':'软件下载',''],account:['用户设置','管理个人资料与登录方式。'],sync:['数据同步','管理云端数据与本机备份。'],leaderboard:['饮水排行榜','一起养成习惯，按照自身需要饮水。'],today:['今日饮水','不必一口气完成，小口慢饮就很好。'],stats:['饮水趋势','回看每一天，发现坚持带来的变化。'],calendar:['饮水日历','把认真照顾自己的日子，一一记下来。'],settings:['偏好设置','找到最适合你的补水节奏。']};
   $('page-title').textContent=titles[page][0];$('content').dataset.page=page;
   $('header-date').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
-  $('content').innerHTML=({today:todayPage,stats:statsPage,calendar:calendarPage,settings:settingsPage,account:accountPage,leaderboard:leaderboardPage,download:distributionPage})[page]();
-  if($('web-account')){$('web-account').hidden=window.water.desktop;$('web-account').textContent=state.account?state.account.user.nickname:'本机 · 登录同步';}
+  $('content').innerHTML=({today:todayPage,stats:statsPage,calendar:calendarPage,settings:settingsPage,account:accountPage,sync:syncPage,leaderboard:leaderboardPage,download:distributionPage})[page]();
+  renderAccountMenu();
   if($('download-tab-label'))$('download-tab-label').textContent=window.water.desktop?'软件更新':'软件下载';
   bindCloudPage();
   bindDistribution();

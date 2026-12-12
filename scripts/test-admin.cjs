@@ -19,6 +19,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   users[2].avatar=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=1600;c.height=1200;const ctx=c.getContext("2d");ctx.fillStyle="#237b63";ctx.fillRect(0,0,1600,1200);return c.toDataURL("image/png");});
   await page.route('**/api/**',async route=>{
    const req=route.request(),url=new URL(req.url()),body=req.postDataJSON(),headers=req.headers();let data={},status=200;
+   if(url.pathname==='/api/releases/watch')return route.fulfill({status:204,body:''});
    if(url.pathname==='/api/auth/providers'){data={github:config.enabled};}
    else if(url.pathname==='/api/me'){if(current)data=current;else{status=401;data={error:'请登录'};}}
    else if(url.pathname==='/api/state'){const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());data={version:1,revision:0,records:[],goals:{[day]:2000},settings:{goal:2000,interval:60,enabled:true,placement:'center',start:'08:00',end:'22:00',stopAtGoal:true,autoStart:false,closeAction:'tray',quickAmounts:[450,500]}};}
@@ -87,7 +88,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
   await page.locator('nav [data-page="account"]').click();
   await page.getByRole('link',{name:'用户管理',exact:true}).waitFor();
   current={...admin,id:8,email:'ordinary@example.test',role:'user'};
-  await page.goto('http://127.0.0.1:'+server.address().port+'/?account=1');await page.getByText(current.email,{exact:true}).waitFor();
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?account=1');await page.locator('.connection-identity').getByText(current.email,{exact:true}).waitFor();
   assert.equal(await page.getByRole('link',{name:'用户管理',exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,checked:['管理员登录','普通用户拒绝','安全渲染昵称','保护自身账户','禁用与恢复','强制退出','删除确认','操作记录','移动布局','退出后独立登录界面','会话过期隐藏管理区域','GitHub配置保存回读','大图固定尺寸','默认头像样式与排行榜一致','管理员GitHub登录后返回后台','刷新保留管理页签'],screenshots:out}));
