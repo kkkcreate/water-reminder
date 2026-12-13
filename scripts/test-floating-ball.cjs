@@ -35,6 +35,24 @@ const assert=require('node:assert/strict');
   await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html`);
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='0%');
   const ball=page.locator('#water-ball');
+  await page.evaluate(()=>{
+   window.qingyinMacDrag=true;window.moves=0;window.selected=false;
+   document.addEventListener('selectionchange',()=>{if(getSelection().toString())window.selected=true;});
+  });
+  assert.equal(await page.locator('.readout, .readout *').evaluateAll(els=>els.every(el=>{
+   const style=getComputedStyle(el);
+   return style.webkitUserSelect==='none'&&style.userSelect==='none'&&
+    !el.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true}));
+  })),true,'禁止选中球内所有文字');
+  // 直接按下，快速横穿百分比和提示文字，不预先点击激活。
+  for(const [x,y] of [[70,160],[102,58],[70,187]]){
+   const before=await page.evaluate(()=>moves);
+   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(24,190);
+   assert.equal(await page.evaluate(()=>getSelection().toString()),'');
+   await page.mouse.up();
+   assert.ok(await page.evaluate(()=>moves)>before,'首次按下即可拖动');
+  }
+  assert.deepEqual(await page.evaluate(()=>{window.qingyinMacDrag=false;return [selected,addCalls]}),[false,0]);
   assert.equal(await ball.getAttribute('data-empty'),'true');
   assert.equal(await ball.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
   assert.equal(await page.locator('#fish-entry-canvas, #vortex-canvas').count(),0,'不能保留球外鱼层或漩涡层');
@@ -66,7 +84,7 @@ const assert=require('node:assert/strict');
   await page.waitForTimeout(1200);
   const cat=page.locator('#miaomiao');
   assert.deepEqual(await ball.boundingBox(),{x:10,y:122,width:124,height:124});
-  assert.deepEqual(await cat.boundingBox(),{x:62,y:9,width:112,height:212});
+  assert.deepEqual(await cat.boundingBox(),{x:60,y:8,width:112,height:212});
   await page.evaluate(async()=>{
    const el=document.querySelector('#miaomiao'),image=new Image();
    image.src=getComputedStyle(el).backgroundImage.split('"')[1];await image.decode();

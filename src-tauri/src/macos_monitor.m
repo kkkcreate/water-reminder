@@ -1,5 +1,18 @@
 #import <Cocoa/Cocoa.h>
 
+// 冒烟测试检查实际安装包中的网页视图，避免窗口未激活时只响应第二次按下。
+bool qingyin_ball_accepts_first_mouse(void *handle) {
+    NSWindow *window = (__bridge NSWindow *)handle;
+    NSView *content = window.contentView;
+    NSPoint point = NSMakePoint(NSMidX(content.frame), NSMidY(content.frame));
+    for (NSView *view = [content hitTest:point]; view; view = view.superview) {
+        if ([view isKindOfClass:NSClassFromString(@"WKWebView")]) {
+            return [view acceptsFirstMouse:nil];
+        }
+    }
+    return false;
+}
+
 // 使用同一套屏幕逻辑坐标，跨不同缩放比例的显示器时仍以按下位置为锚点。
 void qingyin_drag_ball(void *handle, double x, double y) {
     if ((NSEvent.pressedMouseButtons & 1) == 0) return;

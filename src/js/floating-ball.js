@@ -9,33 +9,38 @@
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const cat = document.getElementById('miaomiao');
   const stage = ball.parentElement;
-  let dragging = false, sipFrame = 0, sipDirection = 0, sipRequest, sipPrevious, elapsed = 0;
+  // 对应第六版预览 8.71–10.96 秒的端杯段。每项为原画序号和停留毫秒数。
+  const sipSequence = [
+    [0,120], [1,80], [2,70], [3,70], [4,70], [5,70], [6,80], [7,110], [8,100], [9,100], [10,130],
+    [11,380],
+    [10,130], [9,110], [8,100], [7,70], [6,70], [5,70], [4,70], [3,70], [2,80], [1,100]
+  ];
+  let dragging = false, sipStep = -1, sipRequest, sipPrevious, elapsed = 0;
 
   // 原画为四列三行，整帧切换。低帧率时延长播放，不跨过中间姿势。
   function showSipFrame(index) {
-    sipFrame = index;
     cat.style.backgroundPosition = `${index % 4 / 3 * 100}% ${Math.floor(index / 4) * 50}%`;
   }
   function advanceSip(now) {
-    const duration = sipFrame === 11 ? 420 : 84;
-    if (sipPrevious !== undefined) elapsed += Math.min(now - sipPrevious, 84);
+    const duration = sipSequence[sipStep][1];
+    if (sipPrevious !== undefined) elapsed += Math.min(now - sipPrevious, 70);
     sipPrevious = now;
     if (elapsed >= duration) {
       elapsed -= duration;
-      showSipFrame(sipFrame + sipDirection);
-      if (sipFrame === 11) sipDirection = -1;
-      if (sipFrame === 0) { resetSip(); return; }
+      sipStep++;
+      if (sipStep === sipSequence.length) { resetSip(); return; }
+      showSipFrame(sipSequence[sipStep][0]);
     }
     sipRequest = requestAnimationFrame(advanceSip);
   }
   function resetSip() {
     cancelAnimationFrame(sipRequest);
-    sipPrevious = undefined; sipDirection = 0; elapsed = 0;
+    sipPrevious = undefined; sipStep = -1; elapsed = 0;
     showSipFrame(0);
   }
   function drink() {
-    if (motion.matches || document.hidden || sipDirection) return;
-    sipDirection = 1;
+    if (motion.matches || document.hidden || sipStep >= 0) return;
+    sipStep = 0;
     if (!dragging) sipRequest = requestAnimationFrame(advanceSip);
   }
   motion.addEventListener('change', resetSip);
@@ -250,7 +255,7 @@
   function endDrag() {
     if (!dragging) return;
     dragging = false; dragUntil = performance.now() + 400;
-    if (sipDirection) sipRequest = requestAnimationFrame(advanceSip);
+    if (sipStep >= 0) sipRequest = requestAnimationFrame(advanceSip);
   }
   function clearPointer(event) {
     if (!pointer || (event.pointerId !== undefined && event.pointerId !== pointer.id)) return;
@@ -259,6 +264,11 @@
     if (target.hasPointerCapture(id)) target.releasePointerCapture(id);
     endDrag();
   }
+  // 在开始拖动的位移阈值之前就阻止 WebKit 选字，保留双击和指针捕获。
+  stage.addEventListener('selectstart', event => event.preventDefault());
+  stage.addEventListener('mousedown', event => {
+    if (event.button === 0) event.preventDefault();
+  });
   stage.addEventListener('pointerdown', event => {
     const target = event.target.closest('#water-ball, #miaomiao');
     if (!target || dragging || event.button !== 0 || !event.isPrimary) return;

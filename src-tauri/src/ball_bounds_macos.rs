@@ -2,6 +2,7 @@ use tauri::{PhysicalPosition, WebviewWindow};
 
 extern "C" {
     fn qingyin_drag_ball(window: *mut std::ffi::c_void, x: f64, y: f64);
+    fn qingyin_ball_accepts_first_mouse(window: *mut std::ffi::c_void) -> bool;
 }
 
 #[tauri::command]
@@ -56,6 +57,10 @@ pub fn keep_visible(window: &WebviewWindow) {
     }
 }
 pub fn smoke_check(window: &WebviewWindow) -> Result<(), String> {
+    let handle = window.ns_window().map_err(|e| e.to_string())?;
+    if !unsafe { qingyin_ball_accepts_first_mouse(handle) } {
+        return Err("悬浮球未接收非活跃窗口的首次按下".into());
+    }
     let original = window.outer_position().map_err(|e| e.to_string())?;
     window
         .set_position(PhysicalPosition::new(-100_000, -100_000))

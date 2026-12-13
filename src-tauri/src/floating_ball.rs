@@ -46,6 +46,8 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
         WebviewUrl::App("floating-ball.html".into()),
     )
     .title("轻饮 · 今日进度")
+    // 悬浮球常在其他应用前方，第一次按下就应交给网页处理拖动。
+    .accept_first_mouse(true)
     .inner_size(WIDTH as f64, HEIGHT as f64)
     .initialization_script(if cfg!(target_os = "macos") {
         "window.qingyinMacDrag = true;"
