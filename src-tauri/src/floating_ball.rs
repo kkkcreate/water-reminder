@@ -1,6 +1,10 @@
 use std::{fs, path::PathBuf, sync::Mutex};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+// 与悬浮球页面的整体画布对应，预留端杯动作的完整范围。
+pub const WIDTH: u32 = 182;
+pub const HEIGHT: u32 = 256;
+
 pub struct FloatingBall {
     file: PathBuf,
     enabled: Mutex<bool>,
@@ -42,7 +46,12 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
         WebviewUrl::App("floating-ball.html".into()),
     )
     .title("轻饮 · 今日进度")
-    .inner_size(144., 144.)
+    .inner_size(WIDTH as f64, HEIGHT as f64)
+    .initialization_script(if cfg!(target_os = "macos") {
+        "window.qingyinMacDrag = true;"
+    } else {
+        ""
+    })
     .decorations(false)
     .transparent(true)
     .shadow(false)
@@ -56,11 +65,11 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
     crate::ball_bounds::install(&window)?;
     if let Some(monitor) = window.primary_monitor().map_err(|e| e.to_string())? {
         let area = monitor.work_area();
-        let size = (164. * monitor.scale_factor()) as i32;
+        let inset = |size| ((size + 20) as f64 * monitor.scale_factor()).round() as i32;
         window
             .set_position(tauri::PhysicalPosition::new(
-                area.position.x + (area.size.width as i32 - size).max(0),
-                area.position.y + (area.size.height as i32 - size).max(0),
+                area.position.x + (area.size.width as i32 - inset(WIDTH)).max(0),
+                area.position.y + (area.size.height as i32 - inset(HEIGHT)).max(0),
             ))
             .map_err(|e| e.to_string())?;
     }

@@ -5,7 +5,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
  const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);return res.end();}res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
-  const page=await browser.newPage({viewport:{width:144,height:144}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const page=await browser.newPage({viewport:{width:182,height:256}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{
    const day=new Date().toLocaleDateString('sv-SE');
    const make=(id,amount,goal)=>({settings:{goal},goals:{[day]:goal},records:[{id:'saved',day,amount}],account:id?{user:{id}}:null});

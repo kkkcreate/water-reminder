@@ -1,5 +1,28 @@
 #import <Cocoa/Cocoa.h>
 
+// 使用同一套屏幕逻辑坐标，跨不同缩放比例的显示器时仍以按下位置为锚点。
+void qingyin_drag_ball(void *handle, double x, double y) {
+    if ((NSEvent.pressedMouseButtons & 1) == 0) return;
+    NSWindow *window = (__bridge NSWindow *)handle;
+    NSPoint mouse = NSEvent.mouseLocation;
+    NSScreen *target = window.screen ?: NSScreen.mainScreen;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSPointInRect(mouse, screen.frame)) {
+            target = screen;
+            break;
+        }
+    }
+    if (!target) return;
+    NSRect area = target.visibleFrame;
+    NSSize size = window.frame.size;
+    // 网页原点在左上角，AppKit 窗口原点在左下角。工作区已扣除菜单栏和程序坞。
+    NSPoint origin = NSMakePoint(
+        MAX(NSMinX(area), MIN(round(mouse.x - x), NSMaxX(area) - size.width)),
+        MAX(NSMinY(area), MIN(round(mouse.y + y - size.height), NSMaxY(area) - size.height))
+    );
+    if (!NSEqualPoints(window.frame.origin, origin)) [window setFrameOrigin:origin];
+}
+
 void qingyin_monitor(void (*callback)(int, bool)) {
     NSNotificationCenter *workspace = [[NSWorkspace sharedWorkspace] notificationCenter];
     NSArray *names = @[NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification,

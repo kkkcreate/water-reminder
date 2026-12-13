@@ -129,7 +129,7 @@ mod tests {
     use super::*;
     #[test]
     fn bounds_support_negative_coordinates_taskbars_and_scaled_windows() {
-        for (area, width) in [
+        for (area, dpi) in [
             (
                 RECT {
                     left: 0,
@@ -137,7 +137,7 @@ mod tests {
                     right: 1920,
                     bottom: 1040,
                 },
-                144,
+                96,
             ),
             (
                 RECT {
@@ -146,7 +146,7 @@ mod tests {
                     right: 0,
                     bottom: 1100,
                 },
-                216,
+                144,
             ),
             (
                 RECT {
@@ -155,9 +155,11 @@ mod tests {
                     right: 3840,
                     bottom: 1080,
                 },
-                288,
+                192,
             ),
         ] {
+            let width = crate::floating_ball::WIDTH as i32 * dpi / 96;
+            let height = crate::floating_ball::HEIGHT as i32 * dpi / 96;
             for (x, y) in [
                 (area.left - 300, area.top - 300),
                 (area.right, area.bottom),
@@ -168,7 +170,7 @@ mod tests {
                         left: x,
                         top: y,
                         right: x + width,
-                        bottom: y + width,
+                        bottom: y + height,
                     },
                     area,
                 );
@@ -179,6 +181,7 @@ mod tests {
                         && fixed.bottom <= area.bottom
                 );
                 assert_eq!(fixed.right - fixed.left, width);
+                assert_eq!(fixed.bottom - fixed.top, height);
             }
         }
     }

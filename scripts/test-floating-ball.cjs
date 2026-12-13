@@ -9,12 +9,12 @@ const assert=require('node:assert/strict');
  const server=http.createServer((req,res)=>{
   const file=path.join(root,new URL(req.url,'http://localhost').pathname);
   if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}
-  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.webp')?'image/webp':'text/html');res.end(fs.readFileSync(file));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
-  const page=await browser.newPage({viewport:{width:144,height:144}}),errors=[];
+  const page=await browser.newPage({viewport:{width:182,height:256}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{
    window.fixture={settings:{goal:2000},goals:{'2020-01-01':2000},records:[]};window.drags=0;window.addCalls=0;window.drinkAmount=200;window.addFail=false;
@@ -22,6 +22,7 @@ const assert=require('node:assert/strict');
    if(initialAmount)fixture.records.push({id:'today',day:new Date().toLocaleDateString('sv-SE'),amount:initialAmount});
    if(new URL(location.href).searchParams.has('hidden')){window.mockHidden=true;Object.defineProperty(document,'hidden',{get:()=>window.mockHidden});}
    window.__TAURI__={core:{invoke:async command=>{
+    if(command==='move_floating_ball'){window.moves++;return;}
     if(command==='add_floating_ball_water'){
      window.addCalls++;await new Promise(resolve=>setTimeout(resolve,120));
      if(window.addFail)throw Error('模拟保存失败');
@@ -57,12 +58,26 @@ const assert=require('node:assert/strict');
   }
   await page.evaluate(()=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount:1000}];fixture.goals[new Date().toLocaleDateString('sv-SE')]=1000;publish();});
   assert.equal(await page.locator('#percentage').textContent(),'100%');
-  await page.mouse.click(72,72);assert.equal(await page.evaluate(()=>drags),0);
-  await page.mouse.move(72,72);await page.mouse.down();await page.mouse.move(84,78,{steps:3});await page.mouse.up();
+  await page.mouse.click(72,184);assert.equal(await page.evaluate(()=>drags),0);
+  await page.mouse.move(72,184);await page.mouse.down();await page.mouse.move(84,190,{steps:3});await page.mouse.up();
   assert.equal(await page.evaluate(()=>drags),1);
   await page.waitForTimeout(450);
   await page.evaluate(()=>{fixture.goals[new Date().toLocaleDateString('sv-SE')]=2000;fixture.records=[{id:'before',day:new Date().toLocaleDateString('sv-SE'),amount:1000}];publish();});
   await page.waitForTimeout(1200);
+  const cat=page.locator('#miaomiao');
+  assert.deepEqual(await ball.boundingBox(),{x:10,y:122,width:124,height:124});
+  assert.deepEqual(await cat.boundingBox(),{x:62,y:9,width:112,height:212});
+  await page.evaluate(async()=>{
+   const el=document.querySelector('#miaomiao'),image=new Image();
+   image.src=getComputedStyle(el).backgroundImage.split('"')[1];await image.decode();
+   if(image.naturalWidth!==1152||image.naturalHeight!==1632)throw Error('端杯原画尺寸错误');
+   window.qingyinMacDrag=true;window.moves=0;window.poses=[0];
+   new MutationObserver(()=>{
+    const pos=getComputedStyle(el);
+    const frame=Math.round(parseFloat(pos.backgroundPositionX)*.03)+4*Math.round(parseFloat(pos.backgroundPositionY)*.02);
+    if(frame!==poses.at(-1))poses.push(frame);
+   }).observe(el,{attributes:true,attributeFilter:['style']});
+  });
   await ball.dblclick();
   await page.waitForFunction(()=>fixture.records.length===2);
   assert.equal(await page.evaluate(()=>fixture.records.at(-1).amount),200);
@@ -70,7 +85,18 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#rain-canvas').isVisible(),true);
   assert.equal(await page.locator('#percentage').textContent(),'50%');
   await ball.dblclick();assert.equal(await page.evaluate(()=>addCalls),1);
-  await page.waitForTimeout(2400);
+  await page.waitForFunction(()=>poses.at(-1)>=2);
+  await page.mouse.move(102,58);await page.mouse.down();await page.mouse.move(113,63);
+  await page.waitForFunction(()=>moves>0);
+  const frozen=await page.evaluate(()=>poses.at(-1));
+  await page.waitForTimeout(280);
+  assert.equal(await page.evaluate(()=>poses.at(-1)),frozen,'拖动时停在当前姿势');
+  await page.mouse.up();
+  await page.waitForFunction(()=>poses.at(-1)===11);
+  await page.screenshot({path:path.join(out,'floating-ball-sip.png'),omitBackground:true});
+  await page.waitForFunction(()=>poses.at(-1)===0);
+  assert.deepEqual(await page.evaluate(()=>poses),[0,1,2,3,4,5,6,7,8,9,10,11,10,9,8,7,6,5,4,3,2,1,0]);
+  assert.equal(await page.evaluate(()=>addCalls),1);
   const middle=Number((await page.locator('#percentage').textContent()).replace('%',''));
   assert.ok(middle>50&&middle<60,'雨中百分比应缓慢增长');
   await page.evaluate(()=>publish());assert.equal(await page.locator('#percentage').textContent(),middle+'%');
@@ -89,6 +115,8 @@ const assert=require('node:assert/strict');
   await page.waitForFunction(()=>fixture.records.length===3&&document.querySelector('#water-ball').getAttribute('aria-busy')==='false');
   assert.equal(await page.evaluate(()=>fixture.records.at(-1).amount),350);
   assert.equal(await page.locator('#percentage').textContent(),'77%');
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(()=>poses.length),23,'保存失败和减少动态效果时均不播放');
   assert.equal(await page.locator('#rain-canvas').isVisible(),false);
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.evaluate(()=>{fixture.records=[{id:'almost-full',day:new Date().toLocaleDateString('sv-SE'),amount:1900}];window.drinkAmount=350;publish();});

@@ -7,6 +7,38 @@
   const rain = document.getElementById('rain-canvas');
   const context = rain.getContext('2d');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const cat = document.getElementById('miaomiao');
+  const stage = ball.parentElement;
+  let dragging = false, sipFrame = 0, sipDirection = 0, sipRequest, sipPrevious, elapsed = 0;
+
+  // 原画为四列三行，整帧切换。低帧率时延长播放，不跨过中间姿势。
+  function showSipFrame(index) {
+    sipFrame = index;
+    cat.style.backgroundPosition = `${index % 4 / 3 * 100}% ${Math.floor(index / 4) * 50}%`;
+  }
+  function advanceSip(now) {
+    const duration = sipFrame === 11 ? 420 : 84;
+    if (sipPrevious !== undefined) elapsed += Math.min(now - sipPrevious, 84);
+    sipPrevious = now;
+    if (elapsed >= duration) {
+      elapsed -= duration;
+      showSipFrame(sipFrame + sipDirection);
+      if (sipFrame === 11) sipDirection = -1;
+      if (sipFrame === 0) { resetSip(); return; }
+    }
+    sipRequest = requestAnimationFrame(advanceSip);
+  }
+  function resetSip() {
+    cancelAnimationFrame(sipRequest);
+    sipPrevious = undefined; sipDirection = 0; elapsed = 0;
+    showSipFrame(0);
+  }
+  function drink() {
+    if (motion.matches || document.hidden || sipDirection) return;
+    sipDirection = 1;
+    if (!dragging) sipRequest = requestAnimationFrame(advanceSip);
+  }
+  motion.addEventListener('change', resetSip);
   let state, displayedAmount = 0, displayedGoal = 2000, saving = false, animation, frame, rainStarted = 0, previous = 0, errorUntil = 0;
   let drops = [], splashes = [], raining = false, pointer, dragUntil = 0, stateKey, introUntil = 0, introPending = false, saveSerial = 0;
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -62,7 +94,7 @@
     if (oldKey && value.key !== oldKey) {
       const fromLevel = new DOMMatrixReadOnly(getComputedStyle(water).transform).m42 / 124 * 100;
       const ratio = displayedGoal > 0 ? displayedAmount / displayedGoal : 0;
-      introPending = false; saveSerial++; saving = false; stopEffects();
+      introPending = false; saveSerial++; saving = false; stopEffects(); resetSip();
       // 不同账户的目标可能不同，保留画面中的比例，再过渡到新账户的后台快照。
       displayedAmount = ratio * value.goal; displayedGoal = value.goal;
       if (motion.matches || document.hidden) { paint(value.amount, value.goal); return; }
@@ -188,7 +220,7 @@
   if (!api) return;
   document.addEventListener('contextmenu', event => event.preventDefault());
   async function addDrink() {
-    if (!state || saving || animation && animation.mode !== 'drain' && performance.now() >= introUntil || performance.now() < dragUntil) return;
+    if (!state || saving || dragging || animation && animation.mode !== 'drain' && performance.now() >= introUntil || performance.now() < dragUntil) return;
     const origin = summary(state).key;
     const request = ++saveSerial;
     const alreadyFull = displayedAmount >= displayedGoal;
@@ -201,6 +233,7 @@
       saving = false;
       if (summary(state).key !== origin || summary(next).key !== origin) { stopEffects(); const current = summary(state); paint(current.amount, current.goal); return; }
       state = next; const target = summary(next);
+      drink();
       if (alreadyFull && target.amount >= target.goal || motion.matches || document.hidden) { stopEffects(); paint(target.amount, target.goal); return; }
       beginFill(target, new DOMMatrixReadOnly(getComputedStyle(water).transform).m42 / 124 * 100, target.amount < displayedAmount ? 'drain' : 'fill');
     } catch (error) {
@@ -214,20 +247,48 @@
     }
   }
   ball.addEventListener('dblclick', event => { if (event.button === 0) { event.preventDefault(); addDrink(); } });
-  ball.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !event.isPrimary) return;
-    pointer = {id:event.pointerId, x:event.screenX, y:event.screenY};
-    ball.setPointerCapture(event.pointerId);
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false; dragUntil = performance.now() + 400;
+    if (sipDirection) sipRequest = requestAnimationFrame(advanceSip);
+  }
+  function clearPointer(event) {
+    if (!pointer || (event.pointerId !== undefined && event.pointerId !== pointer.id)) return;
+    const {target, id} = pointer;
+    pointer = undefined;
+    if (target.hasPointerCapture(id)) target.releasePointerCapture(id);
+    endDrag();
+  }
+  stage.addEventListener('pointerdown', event => {
+    const target = event.target.closest('#water-ball, #miaomiao');
+    if (!target || dragging || event.button !== 0 || !event.isPrimary) return;
+    pointer = {target, id:event.pointerId, x:event.screenX, y:event.screenY, anchor:{x:event.clientX, y:event.clientY}};
+    target.setPointerCapture(event.pointerId);
   });
-  ball.addEventListener('pointermove', event => {
-    if (!pointer || !(event.buttons & 1) || pointer.id !== event.pointerId || Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) < 5) return;
-    if (ball.hasPointerCapture(pointer.id)) ball.releasePointerCapture(pointer.id);
-    pointer = undefined; dragUntil = performance.now() + 400;
-    api.window.getCurrentWindow().startDragging().catch(error => console.warn('悬浮球拖动失败', error)).finally(() => { dragUntil = performance.now() + 400; });
+  stage.addEventListener('pointermove', event => {
+    if (!pointer || pointer.id !== event.pointerId) return;
+    if (!(event.buttons & 1)) { clearPointer(event); return; }
+    if (!dragging) {
+      if (Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) < 5) return;
+      dragging = true;
+      cancelAnimationFrame(sipRequest); sipPrevious = undefined;
+    }
+    if (window.qingyinMacDrag) {
+      // 保留按下时的抓取点，原生层使用指针所在屏幕的工作区。
+      api.core.invoke('move_floating_ball', pointer.anchor).catch(error => {
+        console.warn('悬浮球移动失败', error); clearPointer(event);
+      });
+      return;
+    }
+    const {target, id} = pointer;
+    pointer = undefined;
+    if (target.hasPointerCapture(id)) target.releasePointerCapture(id);
+    api.window.getCurrentWindow().startDragging().catch(error => console.warn('悬浮球拖动失败', error)).finally(endDrag);
   });
-  const clearPointer = () => { if (pointer && ball.hasPointerCapture(pointer.id)) ball.releasePointerCapture(pointer.id); pointer = undefined; };
-  ball.addEventListener('pointerup', clearPointer); ball.addEventListener('pointercancel', clearPointer);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) stage.addEventListener(type, clearPointer);
+  window.addEventListener('blur', clearPointer);
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { resetSip(); clearPointer({}); }
     if (document.hidden && animation) { stopEffects(); const current = summary(state); paint(current.amount, current.goal); }
     else if (!document.hidden && introPending && state) startIntro(summary(state));
   });

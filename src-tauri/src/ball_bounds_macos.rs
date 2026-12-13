@@ -1,5 +1,25 @@
 use tauri::{PhysicalPosition, WebviewWindow};
 
+extern "C" {
+    fn qingyin_drag_ball(window: *mut std::ffi::c_void, x: f64, y: f64);
+}
+
+#[tauri::command]
+pub fn move_floating_ball(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    if window.label() != "floating-ball" || !x.is_finite() || !y.is_finite() {
+        return Err("无效的悬浮球拖动请求".into());
+    }
+    let ball = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if let Ok(handle) = ball.ns_window() {
+                // 在主线程内同步使用当前窗口持有的原生指针。
+                unsafe { qingyin_drag_ball(handle, x, y) };
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
 fn constrain(
     position: PhysicalPosition<i32>,
     size: tauri::PhysicalSize<u32>,
@@ -58,6 +78,7 @@ pub fn smoke_check(window: &WebviewWindow) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::floating_ball::{HEIGHT, WIDTH};
     #[test]
     fn bounds_handle_negative_coordinates_and_oversized_windows() {
         let area = tauri::PhysicalRect {
@@ -67,7 +88,7 @@ mod tests {
         assert_eq!(
             constrain(
                 PhysicalPosition::new(-5000, -100),
-                tauri::PhysicalSize::new(144, 144),
+                tauri::PhysicalSize::new(WIDTH, HEIGHT),
                 &area
             ),
             PhysicalPosition::new(-1920, 40)
@@ -75,10 +96,10 @@ mod tests {
         assert_eq!(
             constrain(
                 PhysicalPosition::new(0, 1080),
-                tauri::PhysicalSize::new(144, 144),
+                tauri::PhysicalSize::new(WIDTH * 2, HEIGHT * 2),
                 &area
             ),
-            PhysicalPosition::new(-144, 936)
+            PhysicalPosition::new(-364, 568)
         );
         assert_eq!(
             constrain(
