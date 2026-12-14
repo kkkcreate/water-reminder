@@ -18,8 +18,14 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
    window.permissionRequests=0;window.notifications=[];
    Object.defineProperty(Notification,'permission',{get:()=>localStorage.getItem('test-notify-permission')||'default'});
    Notification.requestPermission=async()=>{window.permissionRequests++;localStorage.setItem('test-notify-permission','granted');return 'granted';};
-   ServiceWorkerRegistration.prototype.showNotification=async function(title,options){window.notifications.push({title,options});};
-   ServiceWorkerRegistration.prototype.getNotifications=async()=>[];
+   // 用共享存储模拟系统通知中心，发送次数单独统计，避免静默替换掩盖重复发送。
+   const active=()=>JSON.parse(localStorage.getItem('test-active-notifications')||'[]');
+   const save=list=>localStorage.setItem('test-active-notifications',JSON.stringify(list));
+   ServiceWorkerRegistration.prototype.showNotification=async function(title,options){
+    window.notifications.push({title,options});
+    save([...active().filter(n=>n.tag!==options.tag),options]);
+   };
+   ServiceWorkerRegistration.prototype.getNotifications=async()=>active().map(n=>({...n,close:()=>save(active().filter(item=>item.tag!==n.tag))}));
   });
   const url='http://127.0.0.1:'+server.address().port;
   const open=async()=>{const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(url);await page.locator('.quick-buttons').waitFor();return page;};
@@ -31,10 +37,15 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   assert.equal(await page.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).active)),true);
   await page.locator('#web-notification-test').click();await page.waitForFunction(()=>notifications.length===1);
   assert.equal(await page.evaluate(()=>notifications[0].options.silent),true);
+  await page.evaluate(()=>showBrowserNotification(true));
+  assert.equal(await page.evaluate(()=>notifications.length),1,'测试通知未关闭时不重复发送');
+  const dismiss=()=>page.evaluate(async()=>{for(const n of await (await navigator.serviceWorker.ready).getNotifications())n.close();});
+  await dismiss();
   await page.locator('#web-notification-test').click();await page.waitForFunction(()=>notifications.length===2);
-  await page.locator('#web-notification-test').click();await page.waitForFunction(()=>notifications.length===3);
+  await dismiss();
   const options=await page.evaluate(()=>notifications.map(n=>n.options));
-  assert.equal(new Set(options.map(n=>n.tag)).size,3);
+  assert.equal(new Set(options.map(n=>n.tag)).size,1);
+  assert.notEqual(options[0].data.id,options[1].data.id);
   assert.ok(options.every(n=>n.requireInteraction&&n.silent&&n.actions.length===2&&n.actions[0].title==='喝了 320 ml'&&n.actions[1].title==='喝了 650 ml'));
   const worker=context.serviceWorkers()[0];
   await worker.evaluate(async data=>{await Promise.all([recordNotificationWater(data,0),recordNotificationWater(data,1)]);},options[0].data);
@@ -73,13 +84,26 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   assert.equal(await page.evaluate(async()=>(await water.getState()).settings.placement),'corner');
   const second=await open();
   await Promise.all([page,second].map(p=>p.waitForFunction(()=>!webNotifications.busy&&webNotifications.due>0)));
-  await page.evaluate(async()=>{const db=await reminderDatabase();await new Promise(resolve=>{const tx=db.transaction('schedule','readwrite'),store=tx.objectStore('schedule'),r=store.get('current');r.onsuccess=()=>store.put({...r.result,due:Date.now()-3600000},'current');tx.oncomplete=resolve;});notifications.length=0;});
+  const expire=()=>page.evaluate(async()=>{const db=await reminderDatabase();await new Promise(resolve=>{const tx=db.transaction('schedule','readwrite'),store=tx.objectStore('schedule'),r=store.get('current');r.onsuccess=()=>store.put({...r.result,due:Date.now()-3600000},'current');tx.oncomplete=resolve;});});
+  await page.evaluate(()=>notifications.length=0);
   await second.evaluate(()=>notifications.length=0);
-  await Promise.all([page,second].map(p=>p.evaluate(()=>tickBrowserReminder())));
-  const counts=await Promise.all([page,second].map(p=>p.evaluate(()=>notifications.length)));
-  assert.equal(counts.reduce((a,b)=>a+b,0),1,'多个标签页恢复后只发送一次提醒');
-  await Promise.all([page,second].map(p=>p.evaluate(()=>tickBrowserReminder())));
-  assert.equal((await Promise.all([page,second].map(p=>p.evaluate(()=>notifications.length)))).reduce((a,b)=>a+b,0),1);
+  const tick=()=>Promise.all([page,second].map(p=>p.evaluate(()=>tickBrowserReminder())));
+  const sent=async()=>(await Promise.all([page,second].map(p=>p.evaluate(()=>notifications.length)))).reduce((a,b)=>a+b,0);
+  await expire();await tick();
+  assert.equal(await sent(),1,'多个标签页恢复后只发送一次提醒');
+  await expire();await tick();
+  await expire();await tick();
+  assert.equal(await sent(),1,'连续多轮到期也不替换未关闭的提醒');
+  await dismiss();await tick();
+  assert.equal(await sent(),1,'关闭后不补发');
+  await expire();await tick();
+  assert.equal(await sent(),2,'下一轮到期后恢复提醒');
+  await page.evaluate(()=>localStorage.setItem('test-active-notifications',JSON.stringify([{tag:'qingyin-water-reminder-old-id'}])));
+  await expire();await tick();
+  assert.equal(await sent(),2,'旧版提醒未关闭时也不重复发送');
+  await page.evaluate(()=>localStorage.setItem('test-active-notifications',JSON.stringify([{tag:'qingyin-record-error-id',data:{source:'qingyin-water-reminder'}}])));
+  await expire();await tick();
+  assert.equal(await sent(),3,'记录失败提示不阻止后续喝水提醒');
   const plans=await page.evaluate(()=>{
    const now=new Date(2026,11,10,12).getTime(),day=key(new Date(now)),data={settings:{goal:2000,interval:60,start:'08:00',end:'22:00',enabled:true,stopAtGoal:true},records:[],goals:{[day]:2500}};
    const plan=()=>browserReminderPlan(data,now),values=[plan().eligible];
@@ -93,6 +117,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   assert.deepEqual(plans,[true,false,false,true,true,true,false,true]);
   await page.locator('#web-notification-toggle').click();await page.locator('#web-notification-toggle').filter({hasText:'开启通知'}).waitFor();
   assert.equal(await page.locator('#web-notification-test').count(),0);
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('test-active-notifications'))),[]);
   const previous=await page.evaluate(()=>notifications.length);await page.evaluate(()=>showBrowserNotification());assert.equal(await page.evaluate(()=>notifications.length),previous);
   await page.evaluate(()=>{localStorage.setItem('test-notify-permission','denied');render();});
   await page.locator('#web-notification-toggle').click();await page.getByText('请在浏览器地址栏的网站设置中允许通知',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>permissionRequests),1);
