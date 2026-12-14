@@ -4,9 +4,9 @@
 
 - 独立后端仓库：[water-reminder-server](https://github.com/kkkcreate/water-reminder-server)。包含 Go API、网页资源、MySQL 表结构、Docker Compose 和 HTTPS 部署说明。
 - 前端采用 [pnpm workspace](#工作区与常用命令)，网页和 Tauri 桌面端共享一套界面。
-- 本地版保留分支：[`local-only-v2.0.0`](https://github.com/kkkcreate/water-reminder/tree/local-only-v2.0.0)，保留升级前完整代码。
+- [本地版 2.0.0 源码快照](https://github.com/kkkcreate/water-reminder/tree/81ffcdea7d5998952d4e466ddf266be8a4184a89) 保留升级前完整代码。
 
-下载安装与发布流程见 [桌面版本发布](docs/releases.md)。3.4 新增网页下载页、客户端签名更新、GitHub 登录、游客排行榜和统一 Logo。
+下载安装与发布流程见 [桌面版本发布](docs/releases.md)。Windows 和 Mac 均从 `main` 通过 [Desktop release](https://github.com/kkkcreate/water-reminder/actions/workflows/desktop-release.yml) 发布，首次从原电脑导入对应更新私钥后，日常发布只需登录 GitHub。
 
 3.5 新增账户管理：唯一用户名与用户名登录、邮箱和 GitHub 换绑/解绑、登录密码设置及账户注销。敏感操作需要当前密码、当前邮箱验证码或已绑定 GitHub 再验证；邮箱和 GitHub 至少保留一个。旧账户默认分配 `user_账户编号`，可在账户页修改用户名。
 
@@ -109,8 +109,9 @@ tests/workspaces.test.cjs 产物隔离、资源引用和同步检查
 | `pnpm build:ui` | 并行构建网页和桌面静态资源，无需 Rust |
 | `pnpm start` | 启动 Tauri 桌面开发环境 |
 | `pnpm test` | 检查工作区和桌面 Rust 代码 |
+| `pnpm test:release` | 用临时密钥验证两个平台的签名和草稿发布保护 |
 | `pnpm test:web`、`pnpm test:notifications` | 测试网页本地数据和通知 |
-| `pnpm build` | 使用本机更新密钥构建 Windows 安装包，发布附件在根目录 `dist/` |
+| `pnpm build` | 离线应急时使用本机更新密钥构建 Windows 安装包，附件在根目录 `dist/` |
 | `pnpm test:smoke`、`pnpm test:relaunch` | 检查实际桌面程序和模拟升级后启动 |
 
 修改页面、账户或共用样式时编辑 `packages/ui/src/`。平台入口由各自的 `build.cjs` 注入脚本和版本，网页使用 `apps/web/package.json` 的版本，桌面使用目标平台的 Tauri 配置。工作区依赖可用 `pnpm --filter @qingyin/web add <包名>` 等命令按应用维护。不要编辑各应用的 `dist/`。

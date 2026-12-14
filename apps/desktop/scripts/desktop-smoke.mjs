@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const { version } = desktopRelease();
 
 export function packagedExecutable(target = '') {
-  if (process.platform === 'win32') return path.join(root, '../../dist', `qingyin-${version}.exe`);
+  if (process.platform === 'win32') return path.join(root, '../../dist', target === '--stage' ? 'unsigned' : '', `qingyin-${version}.exe`);
   if (process.platform !== 'darwin' || !['', 'aarch64-apple-darwin'].includes(target)) {
     throw new Error('不支持的构建目标');
   }

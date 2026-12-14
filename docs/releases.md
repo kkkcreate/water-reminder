@@ -32,9 +32,48 @@ Windows 和 Mac 共用 `apps/desktop/config/client.json` 指向的服务、账�
 
 网页通过 `/api/releases/desktop` 读取 `downloads.windows`、`downloads.macos` 的各自版本、日期和链接。顶层字段沿用 Windows 格式，兼容旧客户端。新版客户端用 `?platform=windows` 或 `?platform=macos` 获取单一系统的信息。未发布的平台返回 204，网页显示「暂未发布」。通知和更新接口仅返回当前系统具备更新包和签名的版本。
 
-## 授权与检查
+## 从任意电脑发布
 
-在构建机本地通过 [GitHub CLI](https://cli.github.com/manual/gh_auth_login) 登录。后端生产发布工作流要求使用 `kkkcreate`。如果环境中的旧令牌无效，先在当前终端取消这两个变量，防止覆盖已登录的账号。
+使用 `kkkcreate` 登录 GitHub，进入 [Desktop release](https://github.com/kkkcreate/water-reminder/actions/workflows/desktop-release.yml)，点击 **Run workflow**，分支选 `main`，平台选 `windows` 或 `macos`。网页和服务端仍使用后端仓库的 [Publish release](https://github.com/kkkcreate/water-reminder-server/actions/workflows/release.yml) 和独立的 `production` 环境。换电脑只需重新登录，不用复制更新私钥、服务器 SSH 私钥或旧电脑的 GitHub 令牌。
+
+| 操作 | 适用场景 | 是否发布 |
+| --- | --- | --- |
+| `verify-key` | 默认操作。在 Linux 上用对应原密钥签署随机数据，使用客户端内置公钥核对签名和版本。无需等待原生构建机 | 否 |
+| `rehearse` | 在原生系统构建、测试，在独立任务用一次性密钥签名并校验。无需先导入正式密钥 | 否 |
+| `publish` | 提前更新目标平台的版本和说明，推送到 `main` 后填写相同版本号，如 `3.10.12`。验证通过后使用原密钥签名，核对草稿中的四个附件再发布 | 是 |
+
+也可以用 GitHub CLI 发起。以下示例只验证 Mac 密钥。
+
+```sh
+gh workflow run desktop-release.yml -R kkkcreate/water-reminder --ref main -f platform=macos -f mode=verify-key
+```
+
+工作流只允许原仓库的 `kkkcreate` 发起和重跑。构建使用触发时的主分支提交，执行工作区、Rust、浏览器和原生启动检查。构建机不接收正式私钥。独立的 Linux 签名任务校验官方 Tauri CLI 的 SHA-256，仅在签名步骤传入对应平台的密钥。发布任务单独持有仓库写入权限，重新验签并校验版本、附件名、大小和 GitHub 返回的 SHA-256。Mac 发布保留 Windows 的 Latest 入口。
+
+仅在发布任务成功后核对下载和更新接口。旧标签、降级、主分支已更新或校验不通过时停止发布。上传中断可能留下草稿，先核对草稿和标签，禁止覆盖正式版本。原生构建机排队失败时重新运行整个工作流，避免混用上一次构建的临时附件。
+
+## 首次导入和备份
+
+两个 [GitHub 环境](https://github.com/kkkcreate/water-reminder/settings/environments) 都只允许名为 `main` 的分支，不能放开给标签和其他分支。每个环境单独保存 `TAURI_SIGNING_PRIVATE_KEY`，非空口令另存为 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。不要把它们设成仓库通用密钥。严格限制有权修改主分支工作流和签名脚本的人。
+
+| 原电脑 | 本机已有的文件 | 目标环境 |
+| --- | --- | --- |
+| Windows | `%USERPROFILE%\.tauri\qingyin-updater.key` | `desktop-windows` |
+| Mac | `~/.tauri/qingyin-macos-updater.key` | `desktop-macos` |
+
+在持有原密钥的对应电脑上，使用 Node.js 22 或以上版本和已登录 `kkkcreate` 的 [GitHub CLI](https://cli.github.com/manual/gh_auth_login)。获取最新的 `main` 后，从项目根目录执行一次下列命令。无需安装项目依赖。
+
+```sh
+node scripts/release/import-key.mjs
+```
+
+如果原密钥设置了非空口令，首次导入改用 `node scripts/release/import-key.mjs --password` 并在隐藏输入提示中填写。脚本核对账户、仓库、分支限制和已有密钥，拒绝覆盖。私钥通过标准输入直接交给 [GitHub CLI 在本地加密](https://cli.github.com/manual/gh_secret_set)。导入后自动发起 `verify-key`，请检查对应的签名任务成功。若只有触发失败，直接手动验证即可。
+
+保留两端的原密钥和口令的独立加密备份。GitHub Secrets 不能作为可下载的备份。不要重新生成或混用密钥，否则已安装客户端的公钥无法验证新更新。若电脑遗失，先撤销该设备的 GitHub 登录并评估密钥是否泄露。若需迁移签名环境，从安全备份恢复同一把密钥并重新验证。
+
+## 本机构建与应急发布
+
+通过 [GitHub CLI](https://cli.github.com/manual/gh_auth_login) 登录。若旧环境变量覆盖了有效登录，先在当前终端取消这两个变量。
 
 ```sh
 unset GH_TOKEN GITHUB_TOKEN
@@ -43,9 +82,9 @@ gh auth setup-git --hostname github.com
 gh api user --jq .login
 ```
 
-使用不带令牌的 HTTPS 仓库地址。两个系统分别保管各自的[更新签名私钥](https://v2.tauri.app/plugin/updater/)。私钥只保留在仓库外的受保护文件和安全备份中，绝不提交、上传为附件或粘贴到聊天。发布后更换某个平台的密钥会影响使用旧公钥的该平台客户端。
+使用不带令牌的 HTTPS 仓库地址。除专用签名环境外，[更新签名私钥](https://v2.tauri.app/plugin/updater/) 只保留在仓库外的受保护文件和安全备份中，绝不提交、上传为附件或粘贴到聊天。
 
-使用 Node.js 22 和根目录指定的 pnpm 版本，先运行 `pnpm install --frozen-lockfile`。发布前运行 `pnpm test`、`pnpm test:download-platforms`、`pnpm test:distribution`、`pnpm test:updates`、`pnpm test:release-watch`，以及受影响的其他测试。`.github/workflows/desktop-checks.yml` 用隔离的测试构建检查两个系统，不持有正式私钥，不发布版本。
+使用 Node.js 22 和根目录指定的 pnpm 版本，先运行 `pnpm install --frozen-lockfile`。发布前运行 `pnpm test`、`pnpm test:release`、`pnpm test:download-platforms`、`pnpm test:distribution`、`pnpm test:updates`、`pnpm test:release-watch`，以及受影响的其他测试。`.github/workflows/desktop-checks.yml` 用隔离的测试构建检查两个系统，不持有正式私钥，不发布版本。
 
 ## Windows
 

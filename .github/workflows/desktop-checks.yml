@@ -1,7 +1,7 @@
 name: Client checks
 on:
   push:
-    branches: [main, feature/cloud-multiuser, codex/macos-desktop]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -23,6 +23,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:web
       - run: pnpm test:workspaces
+      - run: pnpm test:release
       - run: pnpm test:notifications
       - run: pnpm test:web
       - run: pnpm test:release-watch
