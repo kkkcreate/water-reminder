@@ -46,13 +46,30 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   assert.equal(await page.evaluate(()=>notifications.length),3,'测试通知未关闭也不影响正式提醒');
   const [reminder]=await active();
   assert.ok(reminder.requireInteraction&&reminder.renotify&&!reminder.data.test);
-  assert.match(await page.evaluate(()=>browserReminderText()),/该喝水了/);
+  assert.match(await page.evaluate(()=>browserReminderText()),/^该喝水了 · 下次提醒/);
+  const worker=context.serviceWorkers()[0];
+  // 通过真实通知服务向页面发消息，模拟关闭后系统通知列表尚未更新。
+  const closeEvent=(data,type='notificationclose')=>worker.evaluate(async({data,type})=>{
+   const event=new Event(type),tasks=[];
+   Object.assign(event,{notification:{data,close(){}},action:'dismiss',waitUntil:task=>tasks.push(task)});
+   self.dispatchEvent(event);
+   await Promise.all(tasks);
+  },{data,type});
+  await closeEvent(reminder.data);
+  await page.waitForFunction(()=>browserReminderText().startsWith('下次提醒'));
+  assert.equal(await page.evaluate(()=>state.records.length),0,'关闭通知不会新增记录');
+  await page.evaluate(()=>showBrowserNotification());
+  const [nextReminder]=await active();
+  assert.notEqual(nextReminder.data.id,reminder.data.id,'滞留的已关闭通知不能阻止下一次提醒');
+  await closeEvent(reminder.data);
+  assert.match(await page.evaluate(()=>browserReminderText()),/^该喝水了/,'迟到的关闭消息不影响新提醒');
+  await closeEvent(nextReminder.data,'notificationclick');
+  await page.waitForFunction(()=>browserReminderText().startsWith('下次提醒'));
   await dismiss();
   const options=await page.evaluate(()=>notifications.map(n=>n.options));
   assert.equal(new Set(options.map(n=>n.tag)).size,1);
   assert.notEqual(options[0].data.id,options[1].data.id);
   assert.ok(options.every(n=>n.silent&&n.actions.length===2&&n.actions[0].title==='喝了 320 ml'&&n.actions[1].title==='喝了 650 ml'));
-  const worker=context.serviceWorkers()[0];
   await worker.evaluate(async data=>{await Promise.all([recordNotificationWater(data,0),recordNotificationWater(data,1)]);},options[0].data);
   await page.waitForFunction(async()=>(await water.getState()).records.length===1);
   await context.setOffline(true);
@@ -96,10 +113,20 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   const sent=async()=>(await Promise.all([page,second].map(p=>p.evaluate(()=>notifications.length)))).reduce((a,b)=>a+b,0);
   await expire();await tick();
   assert.equal(await sent(),1,'多个标签页恢复后只发送一次提醒');
+  for(const tab of [page,second]){
+   assert.match(await tab.evaluate(()=>{
+    const now=Date.now;
+    try{Date.now=()=>now()+9000;return browserReminderText();}finally{Date.now=now;}
+   }),/^下次提醒/,'未收到关闭事件时提示也会自动消失');
+  }
   await expire();await tick();
   await expire();await tick();
   assert.equal(await sent(),1,'连续多轮到期也不替换未关闭的提醒');
-  await dismiss();await tick();
+  const [pending]=await active();
+  await closeEvent(pending.data);
+  await Promise.all([page,second].map(p=>p.waitForFunction(()=>browserReminderText().startsWith('下次提醒'))));
+  await second.locator('#reminder-status').filter({hasText:/^下次提醒/}).waitFor();
+  await tick();
   assert.equal(await sent(),1,'关闭后不补发');
   await expire();await tick();
   assert.equal(await sent(),2,'下一轮到期后恢复提醒');
