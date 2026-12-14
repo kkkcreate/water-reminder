@@ -1,0 +1,5 @@
+{
+  "name": "@qingyin/ui",
+  "private": true,
+  "main": "build.cjs"
+}

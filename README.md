@@ -3,7 +3,7 @@
 轻饮 3.10 使用 **Rust + Tauri 2** 提供 Windows / macOS 客户端，使用 **Go + MySQL** 提供多用户服务。保留原来的本地模式，并新增邮箱验证码注册、邮箱找回密码、云端同步与全用户排行榜。
 
 - 独立后端仓库：[water-reminder-server](https://github.com/kkkcreate/water-reminder-server)。包含 Go API、网页资源、MySQL 表结构、Docker Compose 和 HTTPS 部署说明。
-- 多用户版本分支：`feature/cloud-multiuser`。
+- 前端采用 [pnpm workspace](#工作区与常用命令)，网页和 Tauri 桌面端共享一套界面。
 - 本地版保留分支：[`local-only-v2.0.0`](https://github.com/kkkcreate/water-reminder/tree/local-only-v2.0.0)，保留升级前完整代码。
 
 下载安装与发布流程见 [桌面版本发布](docs/releases.md)。3.4 新增网页下载页、客户端签名更新、GitHub 登录、游客排行榜和统一 Logo。
@@ -20,7 +20,7 @@
 
 首页保留下次提醒倒计时，发出通知时短暂显示「该喝水了」。收到关闭或点击事件时立即清除这句提示，未收到事件时提示也会在约 8 秒后消失。
 
-浏览器通知需要 HTTPS（本机 localhost 调试除外）及浏览器支持。系统勿扰、浏览器后台节流、休眠会影响送达时间；关闭全部网页后不会继续定时提醒，此功能不使用服务端 Web Push。需要长期后台提醒时可使用 Windows 或 macOS 客户端。运行 `npm run test:notifications` 可验证实际 Service Worker 注册、权限、静音、跨标签页去重、时段和目标逻辑；测试拦截系统弹窗，不会发送真实通知。
+浏览器通知需要 HTTPS（本机 localhost 调试除外）及浏览器支持。系统勿扰、浏览器后台节流、休眠会影响送达时间；关闭全部网页后不会继续定时提醒，此功能不使用服务端 Web Push。需要长期后台提醒时可使用 Windows 或 macOS 客户端。运行 `pnpm test:notifications` 可验证实际 Service Worker 注册、权限、静音、跨标签页去重、时段和目标逻辑；测试拦截系统弹窗，不会发送真实通知。
 
 ## 功能
 
@@ -47,7 +47,7 @@ Windows 升级时请先从旧客户端托盘菜单退出，再正常运行新版
 
 ## 客户端服务器配置
 
-发布者只需修改 `config/client.json`，然后按目标系统构建。Rust 编译时会把配置嵌入桌面程序，安装后无需填写或另行放置配置文件。
+发布者只需修改 `apps/desktop/config/client.json`，然后按目标系统构建。Rust 编译时会把配置嵌入桌面程序，安装后无需填写或另行放置配置文件。
 
 ```json
 {
@@ -84,47 +84,42 @@ Windows 升级时请先从旧客户端托盘菜单退出，再正常运行新版
 
 显示水量达到 20% 且水深足够后，第一条鱼从球体下半部随机边缘位置游入，鱼身只在球内显示；达到 50% 后第二条鱼游入。两条鱼提前预测路线，通过连续转向和渐变速度避让，允许自然靠近而不重叠，一次只由一条鱼完成跃水与入水，另一条留在水下巡游；两次跃水之间保留水下游动。两条鱼分别使用暖金色和浅蓝色，后进入的浅蓝色鱼稍大；进退场位置均在下半部边缘随机选择。删除记录时，水位与百分比缓慢下降，鱼随水面向下游；低于 50% 时后进入的浅蓝色鱼先游出下缘，低于 20% 时金色鱼再退场，全程只在球内显示。减少动态效果时直接显示最终水量，鱼保持静止。
 
-运行 `npm run test:floating-ball` 检查水位、百分比边界和拖拽调用。
+运行 `pnpm test:floating-ball` 检查水位、百分比边界和拖拽调用。
 
-Windows 开发需要 Node.js、Rust stable、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。Mac 开发见下方 macOS 客户端章节。
+### 工作区与常用命令
 
-```powershell
-npm ci
-npm start
-npm test
-npm run build
-npm run test:smoke
-```
-
-若 Rust 未加入 PATH，先执行 `$env:PATH="$env:USERPROFILE\.cargo\bin;$env:PATH"`。构建输出在 `dist/`；`src-tauri/target/`、`src-tauri/gen/`、`node_modules/` 均忽略，不提交。
-
-需要验证真实服务器的 TLS 和系统代理时，运行 `cargo test --manifest-path src-tauri/Cargo.toml configured_server_connectivity -- --ignored`。该检查只访问内置地址的健康接口，不登录、不发邮件；普通测试默认跳过联网检查。本机开发和 SSH 转发地址直接连接，不经过系统代理。
+使用 Node.js 22 或更高版本和根目录 `packageManager` 指定的 pnpm 10.15.0。所有命令从仓库根目录执行。首次安装或切换到新分支后执行 `pnpm install --frozen-lockfile`。工作区共用一份 `pnpm-lock.yaml`，内部包使用 `workspace:*` 引用。
 
 ```text
-src/                 共用 HTML、CSS、JavaScript 界面
-  js/app.js          今日、日历、趋势、设置
-  js/account.js      账户迁移与排行榜
-  js/auth.js         邮箱验证码注册、登录、找回密码
-  js/bridge.js       Tauri IPC 与本地冒烟检查
-  js/web-bridge.js   浏览器同源 Cookie API
-src-tauri/src/
-  main.rs            应用命令、窗口、托盘与账户状态切换
-  config.rs          内置服务器配置、本机覆盖及地址校验
-  session_store.rs   Windows DPAPI 与 macOS 钥匙串会话存储
-  cloud.rs           HTTPS 云服务与迁移
-  domain.rs          本地数据、校验、计时
-  platform.rs        分平台处理窗口、电源与登录启动
-scripts/             构建产物整理、冒烟检查、网页资源同步
-config/client.json   打包时内置的服务器地址
+apps/web/                @qingyin/web，浏览器入口、存储和通知服务
+apps/desktop/            @qingyin/desktop，Windows 和 macOS 共用
+  src/                   Tauri 桥接、提醒窗口、悬浮球与动画
+  src-tauri/             Rust 业务、系统集成、平台配置及更新公钥
+  config/                内置服务地址和各平台发布说明
+  scripts/               桌面打包、签名产物整理与冒烟检查
+packages/ui/             @qingyin/ui，首页模板、业务页面、共用资源与构建函数
+tests/browser/           浏览器与模拟桌面环境的回归测试
+tests/workspaces.test.cjs 产物隔离、资源引用和同步检查
 ```
 
-网页界面以此仓库 `src/` 为唯一编辑来源，修改后执行：
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm dev:web` | 在 http://127.0.0.1:5173 预览本地网页，源码变化后重新生成，刷新页面查看。支持本机数据，不连接线上账户 |
+| `pnpm build:web` | 构建网页到 `apps/web/dist/` |
+| `pnpm build:ui` | 并行构建网页和桌面静态资源，无需 Rust |
+| `pnpm start` | 启动 Tauri 桌面开发环境 |
+| `pnpm test` | 检查工作区和桌面 Rust 代码 |
+| `pnpm test:web`、`pnpm test:notifications` | 测试网页本地数据和通知 |
+| `pnpm build` | 使用本机更新密钥构建 Windows 安装包，发布附件在根目录 `dist/` |
+| `pnpm test:smoke`、`pnpm test:relaunch` | 检查实际桌面程序和模拟升级后启动 |
 
-```powershell
-npm run sync:web -- ../water-reminder-server/web
-```
+修改页面、账户或共用样式时编辑 `packages/ui/src/`。平台入口由各自的 `build.cjs` 注入脚本和版本，网页使用 `apps/web/package.json` 的版本，桌面使用目标平台的 Tauri 配置。工作区依赖可用 `pnpm --filter @qingyin/web add <包名>` 等命令按应用维护。不要编辑各应用的 `dist/`。
 
-然后分别提交两个仓库。Go 后端部署、SMTP 配置、数据库备份与集成测试步骤见后端仓库 README。
+Windows 开发需要 Rust stable、Visual Studio C++ Build Tools、Windows SDK 和 WebView2。若 Rust 未加入 PATH，先执行 `$env:PATH="$env:USERPROFILE\.cargo\bin;$env:PATH"`。需要验证真实服务器 TLS 和系统代理时，先运行 `pnpm build:ui`，再运行 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml configured_server_connectivity -- --ignored`。该检查只访问健康接口。
+
+### 与独立后端同步
+
+构建和测试前端不需要检出后端。发布网页时运行 `pnpm sync:web ../water-reminder-server/web`，脚本生成并同步网页资源，为脚本与样式添加内容摘要。管理后台仍由后端仓库维护。`pnpm test:admin` 是跨仓库集成测试，需要相邻后端仓库。按[发布文档](docs/releases.md)分别提交相关变更。
 
 提醒使用 Windows 原生置顶及前台激活机制；UAC 安全桌面、锁屏和部分独占全屏场景受系统限制，普通应用无法覆盖。自动化冒烟测试使用独立临时数据目录，检查 WebView2 界面、IPC、快捷记录、日历/趋势/账户/排行榜页面、原生电源监听和提醒窗口创建，不会修改真实饮水记录。
 
@@ -136,7 +131,7 @@ npm run sync:web -- ../water-reminder-server/web
 - 倒计时按剩余时长省略小时或分钟；排行榜不足 1000 ml 显示毫升，达到 1000 ml 显示升。
 - 迁移前读取当前账户云端记录，仅显示并提交记录 ID 尚不存在于云端的本机记录。
 - 支持 JPG/PNG 头像上传，排行榜展示头像；新版后端须先部署。
-- `npm run test:ui` 在 Windows 上使用 Edge、在 Mac 上使用 Chrome 无头验证界面交互，截图保存到 `dist/ui-review`。此测试使用模拟数据，不连接真实账户。
+- `pnpm test:ui` 在 Windows 上使用 Edge、在 Mac 上使用 Chrome 无头验证界面交互，截图保存到 `dist/ui-review`。此测试使用模拟数据，不连接真实账户。
 
 ## v3.2.1 网页本机模式
 
@@ -144,11 +139,11 @@ npm run sync:web -- ../water-reminder-server/web
 
 登录后显示云端账户数据；本机记录不会被覆盖或自动上传。在“数据同步”点击“立即同步”或“同步 N 条记录”，按记录 ID 合并尚不存在于当前账户的数据。退出登录后返回原本机数据。同步失败保留本机记录，重试不会重复计数。浏览器中清除站点数据会删除 IndexedDB，不同浏览器或不同域名不共享本机数据。
 
-运行 `npm run test:web` 可用真实 IndexedDB 验证浏览器重开、多标签并发、断网写入、同步去重、账户切换及存储失败回滚；测试使用独立临时浏览器配置和模拟接口。
+运行 `pnpm test:web` 可用真实 IndexedDB 验证浏览器重开、多标签并发、断网写入、同步去重、账户切换及存储失败回滚；测试使用独立临时浏览器配置和模拟接口。
 
 ## v3.6.1
 
-悬浮球改用匀速连续循环的双层波浪，移除白色描边和边缘高光。更新完成后，即使旧进程来自开机启动，也会打开主窗口供用户查看更新日志。`npm run test:relaunch` 使用独立临时目录验证该启动路径。
+悬浮球改用匀速连续循环的双层波浪，移除白色描边和边缘高光。更新完成后，即使旧进程来自开机启动，也会打开主窗口供用户查看更新日志。`pnpm test:relaunch` 使用独立临时目录验证该启动路径。
 
 网页每次测试通知使用独立标识，避免仅替换已有通知；测试和定时通知均请求持续显示，并提供「关闭」操作。应用不会定时关闭通知，用户点击通知、关闭按钮或关闭通知功能时才清理；浏览器和操作系统仍可能将通知横幅收进通知中心，网页无法强制覆盖系统策略。
 
@@ -160,7 +155,7 @@ npm run sync:web -- ../water-reminder-server/web
 
 ## v3.7.1
 
-鱼转身改为连续弧线转向，身体和尾部随转向速度逐段弯曲，不再通过水平缩放翻面。跃水经历水下准备与加速、离水抛物线、入水减速和下潜恢复，离水收尾并在入水处产生水滴和涟漪。`npm run test:fish` 验证不同水位及帧率下的位置、朝向和跃水速度连续性；悬浮球测试会输出跃水分帧图。
+鱼转身改为连续弧线转向，身体和尾部随转向速度逐段弯曲，不再通过水平缩放翻面。跃水经历水下准备与加速、离水抛物线、入水减速和下潜恢复，离水收尾并在入水处产生水滴和涟漪。`pnpm test:fish` 验证不同水位及帧率下的位置、朝向和跃水速度连续性；悬浮球测试会输出跃水分帧图。
 
 ## v3.7.2
 
@@ -198,4 +193,4 @@ npm run sync:web -- ../water-reminder-server/web
 
 Mac 版从 3.10.0 开始单独发布，仅构建 Apple 芯片版本。支持菜单栏、悬浮球、休眠和锁屏暂停、登录时启动与钥匙串免登录。主窗口关闭时可选择隐藏到菜单栏或退出。
 
-开发需要 Node.js、Rust stable 和 Xcode Command Line Tools。执行 `npm ci` 后可运行 `npm start`。本机试用执行 `npm run build:mac:local`，该命令会挂载并检查 DMG，再将通过测试的映像放入 `dist/`。独立更新签名、直接分发与可选的 Apple 公证见[发布文档](docs/releases.md)。仅网页提供双系统下载，客户端只获取当前系统的更新。
+开发需要 Node.js、Rust stable 和 Xcode Command Line Tools。执行 `pnpm install --frozen-lockfile` 后可运行 `pnpm start`。本机试用执行 `pnpm build:mac:local`，该命令会挂载并检查 DMG，再将通过测试的映像放入 `dist/`。独立更新签名、直接分发与可选的 Apple 公证见[发布文档](docs/releases.md)。仅网页提供双系统下载，客户端只获取当前系统的更新。

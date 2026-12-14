@@ -18,17 +18,17 @@
 
 ## 独立发布与共用后台
 
-Windows 和 Mac 共用 `config/client.json` 指向的服务、账户和云端数据。任一系统可单独发布，同号也不会覆盖另一个平台的 Release。无需在发 Mac 时构建 Windows 安装包，反之亦然。
+Windows 和 Mac 共用 `apps/desktop/config/client.json` 指向的服务、账户和云端数据。任一系统可单独发布，同号也不会覆盖另一个平台的 Release。无需在发 Mac 时构建 Windows 安装包，反之亦然。
 
 | 项目 | Windows x64 | macOS arm64 |
 | --- | --- | --- |
-| 版本和更新公钥 | `src-tauri/tauri.conf.json` | `src-tauri/tauri.macos.conf.json` |
-| 更新说明 | `config/release-notes.json` | `config/release-notes.macos.json` |
+| 版本和更新公钥 | `apps/desktop/src-tauri/tauri.conf.json` | `apps/desktop/src-tauri/tauri.macos.conf.json` |
+| 更新说明 | `apps/desktop/config/release-notes.json` | `apps/desktop/config/release-notes.macos.json` |
 | GitHub 标签 | `vX.Y.Z` | `macos-vX.Y.Z` |
 | 通知参数 | `platform=desktop` | `platform=macos` |
 | 应用内更新接口 | `/api/updates/windows-x86_64` | `/api/updates/darwin-aarch64` |
 
-[Tauri 按平台合并配置](https://v2.tauri.app/reference/config/)。每次仅更新目标平台的版本和说明。Cargo 版本用于源码包，应用内显示、签名和附件使用实际 Tauri 版本。共用网页变更时，保持 `src/index.html` 的 `qingyin-version`、`package.json`、`package-lock.json` 和服务端 `internal/api/release_watch.go` 的 `applicationVersion` 一致。执行 `npm run sync:web -- ../water-reminder-server/web` 后提交后端变更。单独更新桌面版时无需改变网页版本。
+[Tauri 按平台合并配置](https://v2.tauri.app/reference/config/)。每次仅更新目标平台的版本和说明。Cargo 版本用于源码包，应用内显示、签名和附件使用实际 Tauri 版本。网页版本只在 `apps/web/package.json` 维护，构建时自动写入网页的 `qingyin-version`。网页发布时同步更新独立服务端的 `internal/api/release_watch.go` 中的 `applicationVersion`。从根目录执行 `pnpm sync:web ../water-reminder-server/web`，核对并提交网页产物，保留后台管理文件。单独更新桌面版时无需改变网页版本。
 
 网页通过 `/api/releases/desktop` 读取 `downloads.windows`、`downloads.macos` 的各自版本、日期和链接。顶层字段沿用 Windows 格式，兼容旧客户端。新版客户端用 `?platform=windows` 或 `?platform=macos` 获取单一系统的信息。未发布的平台返回 204，网页显示「暂未发布」。通知和更新接口仅返回当前系统具备更新包和签名的版本。
 
@@ -45,7 +45,7 @@ gh api user --jq .login
 
 使用不带令牌的 HTTPS 仓库地址。两个系统分别保管各自的[更新签名私钥](https://v2.tauri.app/plugin/updater/)。私钥只保留在仓库外的受保护文件和安全备份中，绝不提交、上传为附件或粘贴到聊天。发布后更换某个平台的密钥会影响使用旧公钥的该平台客户端。
 
-发布前运行 `npm test`、`npm run test:download-platforms`、`npm run test:distribution`、`npm run test:updates`、`npm run test:release-watch`，以及受影响的其他测试。`.github/workflows/desktop-checks.yml` 用隔离的测试构建检查两个系统，不持有正式私钥，不发布版本。
+使用 Node.js 22 和根目录指定的 pnpm 版本，先运行 `pnpm install --frozen-lockfile`。发布前运行 `pnpm test`、`pnpm test:download-platforms`、`pnpm test:distribution`、`pnpm test:updates`、`pnpm test:release-watch`，以及受影响的其他测试。`.github/workflows/desktop-checks.yml` 用隔离的测试构建检查两个系统，不持有正式私钥，不发布版本。
 
 ## Windows
 
@@ -54,18 +54,18 @@ gh api user --jq .login
 ```powershell
 $env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE/.tauri/qingyin-updater.key"
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
-npm run build
-npm run test:smoke
-npm run test:relaunch
+pnpm build
+pnpm test:smoke
+pnpm test:relaunch
 ```
 
 使用 `vX.Y.Z` 草稿上传 `qingyin-X.Y.Z-windows-x64.msi`、同名 `.msi.sig`、`qingyin-X.Y.Z.exe` 和 `SHA256SUMS-vX.Y.Z.txt`。确认附件完整再发布。Tauri 更新签名和 Windows Authenticode 分别验证更新包与程序身份。
 
 ## macOS
 
-仅支持 Apple 芯片、macOS 12 及以上。构建机需要 Xcode Command Line Tools、Rust stable、Node.js。首次执行 `rustup target add aarch64-apple-darwin` 和 `npm ci`。
+仅支持 Apple 芯片、macOS 12 及以上。构建机需要 Xcode Command Line Tools、Rust stable、Node.js。首次执行 `rustup target add aarch64-apple-darwin` 和 `pnpm install --frozen-lockfile`。
 
-只做本机试用时执行 `npm run build:mac:local`。该命令不生成签名更新包。发布时始终使用独立的 Mac 更新私钥 `~/.tauri/qingyin-macos-updater.key`，请加密备份，迁移到其他 Mac 时沿用同一密钥。
+只做本机试用时执行 `pnpm build:mac:local`。该命令不生成签名更新包。发布时始终使用独立的 Mac 更新私钥 `~/.tauri/qingyin-macos-updater.key`，请加密备份，迁移到其他 Mac 时沿用同一密钥。
 
 ### 直接分发
 
@@ -74,16 +74,16 @@ npm run test:relaunch
 ```sh
 export TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/qingyin-macos-updater.key"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
-npx tauri build --target aarch64-apple-darwin --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}' &&
-  npm run test:mac:dmg -- --local --signed &&
-  node scripts/package.mjs aarch64-apple-darwin
+pnpm --filter @qingyin/desktop exec tauri build --target aarch64-apple-darwin --ci --config '{"bundle":{"macOS":{"signingIdentity":"-"}}}' &&
+  pnpm test:mac:dmg --local --signed &&
+  node apps/desktop/scripts/package.mjs aarch64-apple-darwin
 ```
 
 检查会挂载只读映像，验证 arm64 架构、应用签名、更新包签名、签名版本、程序一致性、主界面与模拟升级后启动。`--signed` 不可省略。仅上传打包脚本整理的四个文件，排除 `-local.dmg` 测试副本和私钥。
 
 ### 可选的 Apple 公证
 
-若要使用 Apple 公证，在钥匙串中安装带私钥的 **Developer ID Application** 证书，通过 `security find-identity -v -p codesigning` 确认身份，将证书完整名称设为 `APPLE_SIGNING_IDENTITY`。按照 [Apple 签名和公证配置](https://v2.tauri.app/distribute/sign/macos/) 安全设置 `APPLE_API_ISSUER`、`APPLE_API_KEY` 和 `APPLE_API_KEY_PATH`，也可使用 `APPLE_ID`、`APPLE_TEAM_ID` 和存放应用专用密码的 `APPLE_PASSWORD`。配置相同的 Tauri 更新签名变量，执行 `npm run build:mac`。此流程额外检查 Apple 公证，可用 `npm run test:mac:dmg` 复查。
+若要使用 Apple 公证，在钥匙串中安装带私钥的 **Developer ID Application** 证书，通过 `security find-identity -v -p codesigning` 确认身份，将证书完整名称设为 `APPLE_SIGNING_IDENTITY`。按照 [Apple 签名和公证配置](https://v2.tauri.app/distribute/sign/macos/) 安全设置 `APPLE_API_ISSUER`、`APPLE_API_KEY` 和 `APPLE_API_KEY_PATH`，也可使用 `APPLE_ID`、`APPLE_TEAM_ID` 和存放应用专用密码的 `APPLE_PASSWORD`。配置相同的 Tauri 更新签名变量，执行 `pnpm build:mac`。此流程额外检查 Apple 公证，可用 `pnpm test:mac:dmg` 复查。
 
 ### 发布与验证
 
