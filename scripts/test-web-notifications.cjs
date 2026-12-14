@@ -119,32 +119,55 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
     try{Date.now=()=>now()+9000;return browserReminderText();}finally{Date.now=now;}
    }),/^下次提醒/,'未收到关闭事件时提示也会自动消失');
   }
+  // 刷新后仍有旧通知，测试通知关闭后再连续到期，逐轮核对发送次数和通知编号。
+  const first=(await active())[0];
+  const due=await second.evaluate(()=>webNotifications.due);
+  await second.reload();await second.locator('.quick-buttons').waitFor();
+  await second.waitForFunction(()=>!webNotifications.busy&&webNotifications.due>0);
+  assert.equal(await second.evaluate(()=>webNotifications.due),due,'刷新不重置计划');
+  await page.evaluate(()=>notifications.length=0);
   await expire();await tick();
-  await expire();await tick();
-  assert.equal(await sent(),1,'连续多轮到期也不替换未关闭的提醒');
+  assert.equal(await sent(),1,'刷新后的首次到期只发送一次');
+  assert.notEqual((await active())[0].data.id,first.data.id,'旧通知不能拦截刷新后的首次提醒');
+  await page.locator('#web-notification-test').click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('test-active-notifications'))[0]?.data.test);
+  await dismiss();
+  await Promise.all([page,second].map(p=>p.evaluate(()=>notifications.length=0)));
+  const ids=new Set();
+  for(let round=1;round<=3;round++){
+   await expire();await tick();await tick();
+   const list=await active();
+   assert.equal(await sent(),round,'多个标签页每轮只发送一次');
+   assert.equal(list.length,1,'每轮替换上一条，通知中心不堆积');
+   assert.ok(list[0].renotify&&!list[0].data.test);
+   ids.add(list[0].data.id);
+  }
+  assert.equal(ids.size,3,'连续三轮都发出新的正式提醒');
+  await Promise.all([page,second].map(p=>p.evaluate(()=>notifications.length=0)));
   const [pending]=await active();
   await closeEvent(pending.data);
   await Promise.all([page,second].map(p=>p.waitForFunction(()=>browserReminderText().startsWith('下次提醒'))));
   await second.locator('#reminder-status').filter({hasText:/^下次提醒/}).waitFor();
   await tick();
-  assert.equal(await sent(),1,'关闭后不补发');
+  assert.equal(await sent(),0,'关闭后不补发');
   await expire();await tick();
-  assert.equal(await sent(),2,'下一轮到期后恢复提醒');
+  assert.equal(await sent(),1,'下一轮到期后恢复提醒');
   await page.evaluate(()=>water.add(50));
   await second.waitForFunction(()=>state.records.length===3);
   await tick();
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('test-active-notifications')).length===0);
   await expire();await tick();
-  assert.equal(await sent(),3,'网页记水后旧通知不再阻止下一轮');
+  assert.equal(await sent(),2,'网页记水后旧通知不再阻止下一轮');
   await page.evaluate(()=>localStorage.setItem('test-active-notifications',JSON.stringify([{title:'轻饮 · 测试通知',tag:'qingyin-water-reminder'}])));
   await expire();await tick();
-  assert.equal(await sent(),4,'旧版测试通知不阻止定时提醒');
+  assert.equal(await sent(),3,'旧版测试通知不阻止定时提醒');
   await page.evaluate(()=>localStorage.setItem('test-active-notifications',JSON.stringify([{tag:'qingyin-water-reminder',timestamp:Date.now()-86400000}])));
   await expire();await tick();
-  assert.equal(await sent(),5,'昨日通知不阻止今天的提醒');
+  assert.equal(await sent(),4,'昨日通知不阻止今天的提醒');
   await page.evaluate(()=>localStorage.setItem('test-active-notifications',JSON.stringify([{tag:'qingyin-water-reminder-old-id'}])));
   await expire();await tick();
-  assert.equal(await sent(),5,'旧版提醒未关闭时也不重复发送');
+  assert.equal(await sent(),5,'旧版提醒未关闭时正常发送');
+  assert.deepEqual((await active()).map(n=>n.tag),['qingyin-water-reminder'],'旧版独立标签已清理');
   await page.evaluate(()=>localStorage.setItem('test-active-notifications',JSON.stringify([{tag:'qingyin-record-error-id',data:{source:'qingyin-water-reminder'}}])));
   await expire();await tick();
   assert.equal(await sent(),6,'记录失败提示不阻止后续喝水提醒');
