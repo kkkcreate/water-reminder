@@ -42,6 +42,9 @@ const assert=require('node:assert/strict');
  let context;const open=async()=>{context=await chromium.launchPersistentContext(profile,{channel:require('./browser-channel.cjs'),headless:true,viewport:{width:1240,height:860}});const page=await context.newPage();await page.goto(url);await page.waitForSelector('.quick-buttons');return page;};
  try{
   let page=await open();assert.equal(await page.locator('#page-title').textContent(),'今日饮水');assert.equal(await page.evaluate(async()=>(await water.getState()).account),null);
+  await page.locator('nav [data-page=stats]').click();
+  await require('./check-goal-line.cjs')(page);
+  await page.locator('nav [data-page=today]').click();
   await page.locator('[data-add="450"]').click();await page.waitForFunction(async()=>(await water.getState()).records.length===1);
   await page.evaluate(async()=>{const s=await water.getState();await water.saveSettings({...s.settings,goal:2300,quickAmounts:[300,650]});});
   await page.reload();await page.waitForSelector('[data-add="650"]');assert.equal(await page.evaluate(async()=>(await water.getState()).records.length),1);
