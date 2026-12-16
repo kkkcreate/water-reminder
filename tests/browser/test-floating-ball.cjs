@@ -64,12 +64,13 @@ const assert=require('node:assert/strict');
    const samples=[0,950,1900].map(time=>{
     flow.currentTime=time;
     const {level,at}=readWaterSurface();
-    return [0,31,62,93,124].map(x=>Math.round(at(x)-level));
+    const current=[0,31,62,93,124].map(x=>Math.round(at(x)-level));
+    return [...current,Math.round(at(0,.95)-level)];
    });
    flow.play();
    return samples;
   });
-  assert.deepEqual(heights,[[0,-6,0,6,0],[-6,0,6,0,-6],[0,6,0,-6,0]],'水深判断应跟随前层波浪的波峰、波谷和水平位移');
+  assert.deepEqual(heights,[[0,-6,0,6,0,-6],[-6,0,6,0,-6,0],[0,6,0,-6,0,6]],'水深判断应跟随前层波浪，并准确预测四分之一周期后的波面');
   for(const [amount,percent] of [[500,25],[1000,50],[1999,99],[2000,100],[2500,125],[0,0]]){
    await page.evaluate(amount=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount},{day:'2000-01-01',amount:5000}];publish();},amount);
    if(amount===0)await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false');

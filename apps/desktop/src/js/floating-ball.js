@@ -128,8 +128,10 @@
   function readWaterSurface() {
     const level = new DOMMatrixReadOnly(getComputedStyle(water).transform).m42;
     const shift = new DOMMatrixReadOnly(getComputedStyle(wave).transform).m41;
-    const at = x => {
-      const local = ((x - shift) % 124 + 124) % 124, t = (local % 62) / 62;
+    // 前层每 3.8 秒向左移动一个周期，预测鱼游到目标位置时的波面。
+    const speed = motion.matches ? 0 : 124 / 3.8;
+    const at = (x, ahead = 0) => {
+      const local = ((x - shift + speed * ahead) % 124 + 124) % 124, t = (local % 62) / 62;
       return level + (local < 62 ? -24 : 24) * t * (1 - t);
     };
     return {level, shift, at};

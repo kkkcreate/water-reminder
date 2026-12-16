@@ -286,15 +286,20 @@
    }
    return result;
   }
-  confine(fish,surface){
+  confine(fish,surface,dt=0){
    if(fish.avoid&&['swim','prepare','burst'].includes(fish.mode)&&!fish.entry&&!fish.exit&&!fish.draining){
     // 按真实轮廓处理边界，避免长条鱼身被包围圆提前挤向球心。
     for(let pass=0;pass<3;pass++){
      let correction={x:0,y:0,length:0};
      for(const p of this.hull(fish)){
-      const distance=Math.hypot(p.x-62,p.y-62),radial=distance-59,depth=fish.mode==='burst'?0:fish.surfaceAt(p.x)+3-p.y;
+      const distance=Math.hypot(p.x-62,p.y-62),radial=distance-59;
       if(radial>correction.length)correction={x:-(p.x-62)*radial/distance,y:-(p.y-62)*radial/distance,length:radial};
-      if(depth>correction.length)correction={x:0,y:depth,length:depth};
+      if(fish.mode==='burst')continue;
+      // 距波面 5 像素内逐渐下潜，每帧只施加一次。仅在即将露出时兜住轮廓。
+      const depth=p.y-fish.surfaceAt(p.x);
+      const sink=pass===0?clamp((5-depth)*4,0,12)*dt:0;
+      const push=this.hasWaves?Math.max(.6-depth,sink):3-depth;
+      if(push>correction.length)correction={x:0,y:push,length:push};
      }
      fish.x+=correction.x;fish.y+=correction.y;
      if(correction.length<.001)break;
@@ -352,7 +357,9 @@
       this.advance(pose,turn,pace,step);
       const ends=this.capsule(pose),radius=7*pose.scale;
       let wall=Infinity;
-      for(const p of ends)wall=Math.min(wall,60-Math.hypot(p.x-62,p.y-62)-radius,p.y-fish.surfaceAt(p.x)-radius-2);
+      // 波面还会移动，预留额外转向距离，平水面沿用原来的巡游间距。
+      const clearance=this.hasWaves?4:2;
+      for(const p of ends)wall=Math.min(wall,60-Math.hypot(p.x-62,p.y-62)-radius,p.y-fish.surfaceAt(p.x,(i+1)*step)-radius-clearance);
       cost+=this.danger(wall)/(1+i*.1);
       if(peers[i]){
        const gap=this.clearance(pose,peers[i]);
@@ -455,7 +462,8 @@
     if(bFree)move(b,nx*overlap*share,ny*overlap*share);
    }
   }
-  step(delta,surface,progress,raining=false,reduced=false,draining=false,surfaceAt=()=>surface){
+  step(delta,surface,progress,raining=false,reduced=false,draining=false,surfaceAt){
+   this.hasWaves=!!surfaceAt;
    const dt=clamp(delta,0,.04);this.time+=dt;this.raining=raining&&progress<1&&!reduced;
    const falling=Math.max(0,surface-(this.lastSurface??surface));this.lastSurface=surface;
    if(draining)this.owner=null;
@@ -479,7 +487,7 @@
     this.owner=candidates.find(fish=>fish.id===this.preferred)||candidates[0]||null;
    }
    for(const fish of this.fish){
-    fish.surfaceAt=surfaceAt;
+    fish.surfaceAt=surfaceAt||(()=>surface);
     if(draining&&!fish.draining){fish.enter('swim');fish.nextTurn=fish.time+4;fish.nextJump=fish.time+6;}
     fish.draining=draining;
     // 水位下降时让鱼随水体下移并主动向深处游，避免水面退下后留在空中。
@@ -493,7 +501,7 @@
     }else if(fish.entry)this.enter(fish,dt,surface);
     else{
      fish.step(dt,surface);
-     if(fish.mode==='swim'||fish.mode==='prepare')this.confine(fish,surface);
+     if(fish.mode==='swim'||fish.mode==='prepare')this.confine(fish,surface,dt);
     }
    }
    this.separate(surface);

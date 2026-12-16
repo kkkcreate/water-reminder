@@ -86,23 +86,25 @@ console.log('雨中动作检查通过：多水位下交替游动与跃水，雨�
 
 const FishSchool=scope.window.FishSchool;
 // 前层波浪每 3.8 秒左移一个周期。覆盖浅水转身、起跳准备、雨停和入水后的巡游。
-for(const level of [62,75,89]){
+for(const level of [62,75,89,50,35]){
  let seed=7,landings=0;
  const group=new FishSchool(()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;});
  for(let frame=0;frame<3600;frame++){
-  const at=x=>{
-   const phase=(x/62+frame/114+2)%2;
+  const at=(x,ahead=0)=>{
+   const phase=(x/62+(frame/60+ahead)/1.9+2)%2;
    const t=phase%1;
    return level+(phase<1?-6:6)*(1-(2*t-1)**2);
   };
-  const previous=group.fish.map(f=>f.mode);
-  group.step(1/60,level,level===62?.5:.25,frame<2100,false,false,at);
+  const previous=group.fish.map(f=>({mode:f.mode,y:f.y,entry:!!f.entry}));
+  group.step(1/60,level,level<=62?.5:.25,frame<2100,false,false,at);
   for(const fish of group.fish){
    if(fish.entry)continue;
+   const old=previous[fish.id];
    if(fish.mode==='swim'||fish.mode==='prepare'){
     assert.ok(group.hull(fish).every(p=>p.y>=at(p.x)),`鱼身或鱼鳍越过波面，水位 ${level}，帧 ${frame}，状态 ${fish.mode}`);
+    if(!old.entry)assert.ok(fish.y-old.y-fish.vy/60<.25,`随波面下移时不能突然下沉，水位 ${level}，帧 ${frame}`);
    }
-   if(previous[fish.id]==='jump'&&fish.mode==='dive'){
+   if(old.mode==='jump'&&fish.mode==='dive'){
     const nose=fish.worldPoint(fish.spine[0]);
     assert.ok(nose.y>=at(nose.x),'鱼头触及当前位置的波面后才能入水');
     landings++;
