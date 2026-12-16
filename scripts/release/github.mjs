@@ -9,7 +9,7 @@ const source = 'main';
 const base = 'https://api.github.com/repos/' + repo;
 
 // 只向固定仓库的 GitHub 端点发送任务令牌，禁止跟随重定向。
-async function api(path, method = 'GET', payload) {
+export async function api(path, method = 'GET', payload) {
   const upload = Buffer.isBuffer(payload);
   const response = await fetch((upload ? base.replace('api.', 'uploads.') : base) + path, {
     method, redirect: 'error', signal: AbortSignal.timeout(90000),

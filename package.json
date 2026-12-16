@@ -19,6 +19,7 @@
     "test:workspaces": "node --test tests/workspaces.test.cjs",
     "test:release": "node --test tests/desktop-release.test.mjs",
     "release:key": "node scripts/release/import-key.mjs",
+    "release:mac:local": "node scripts/release/local-mac.mjs",
     "test:relaunch": "node apps/desktop/scripts/test-update-relaunch.mjs",
     "test:smoke": "node apps/desktop/scripts/smoke.mjs",
     "test:fish": "node tests/browser/test-fish-motion.cjs",

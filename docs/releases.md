@@ -50,7 +50,7 @@ gh workflow run desktop-release.yml -R kkkcreate/water-reminder --ref main -f pl
 
 工作流只允许原仓库的 `kkkcreate` 发起和重跑。构建使用触发时的主分支提交，执行工作区、Rust、浏览器和原生启动检查。构建机不接收正式私钥。独立的 Linux 签名任务校验官方 Tauri CLI 的 SHA-256，仅在签名步骤传入对应平台的密钥。发布任务单独持有仓库写入权限，重新验签并校验版本、附件名、大小和 GitHub 返回的 SHA-256。Mac 发布保留 Windows 的 Latest 入口。
 
-仅在发布任务成功后核对下载和更新接口。旧标签、降级、主分支已更新或校验不通过时停止发布。上传中断可能留下草稿，先核对草稿和标签，禁止覆盖正式版本。原生构建机排队失败时重新运行整个工作流，避免混用上一次构建的临时附件。
+仅在发布任务成功后核对下载和更新接口。旧标签、降级、主分支已更新或校验不通过时停止发布。上传中断可能留下草稿，先核对草稿和标签，禁止覆盖正式版本。原生构建机排队失败时可重新运行整个工作流，也可按下文在 Mac 本地完成正式发布。不要混用上一次构建的临时附件。
 
 ## 首次导入和备份
 
@@ -105,6 +105,18 @@ pnpm test:relaunch
 仅支持 Apple 芯片、macOS 12 及以上。构建机需要 Xcode Command Line Tools、Rust stable、Node.js。首次执行 `rustup target add aarch64-apple-darwin` 和 `pnpm install --frozen-lockfile`。
 
 只做本机试用时执行 `pnpm build:mac:local`。该命令不生成签名更新包。发布时始终使用独立的 Mac 更新私钥 `~/.tauri/qingyin-macos-updater.key`，请加密备份，迁移到其他 Mac 时沿用同一密钥。
+
+### GitHub 无法打包时在 Mac 本地正式发布
+
+GitHub 没有分配到 macOS 构建机或打包环境故障时，可以在持有原密钥的 Apple 芯片 Mac 上直接发布。先确认同版本的云端发布已结束，检查是否留下草稿或已发布的标签。若失败原因是源码、测试或签名问题，先解决问题。使用已推送的最新 `main` 和原生 arm64 Node.js 22，在仓库根目录执行以下命令。
+
+```sh
+pnpm install --frozen-lockfile
+rustup target add aarch64-apple-darwin
+pnpm release:mac:local
+```
+
+此命令会直接发布正式版本。它使用 GitHub CLI 当前登录和默认的 Mac 更新密钥文件。其他密钥文件位置可通过 `TAURI_SIGNING_PRIVATE_KEY_PATH` 指定，非空口令从安全存储注入 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。它运行发布测试、本机临时签名构建和下文的 DMG 与更新签名检查，再核对远端主分支、同版本发布任务与草稿。通过后上传四个正式附件，核对 GitHub 返回的 SHA-256，发布 `macos-vX.Y.Z` 并保留 Windows Latest 入口。最后按下文验证生产下载和更新接口。此方式与现有直接分发方式一样，不含 Apple 公证。
 
 ### 直接分发
 

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { desktopRelease } from '../apps/desktop/scripts/desktop-release.mjs';
 import { artifactNames, verifyUpdate } from '../scripts/release/artifacts.mjs';
 import { checkVersion, publish } from '../scripts/release/github.mjs';
+import { checkMacRelease } from '../scripts/release/local-mac.mjs';
 
 const cli = createRequire(new URL('../apps/desktop/package.json', import.meta.url)).resolve('@tauri-apps/cli/tauri.js');
 const signer = (args, file) => {
@@ -42,6 +43,28 @@ test('拒绝重复版本、降级和手动输入的错误版本', async () => {
   await assert.rejects(checkVersion(tags('3.10.11'), info, info.version), /覆盖/);
   await assert.rejects(checkVersion(tags('3.10.12'), info, info.version), /降级/);
   await assert.rejects(checkVersion(tags('3.10.10'), info, '3.10.12'), /版本/);
+});
+
+test('Mac 本地正式发布阻止并发、遗留草稿和错误提交，允许云端打包失败后接手', async () => {
+  const info = desktopRelease('darwin'), commit = 'a'.repeat(40);
+  const run = { display_title: 'macos · publish ' + info.version, status: 'queued' };
+  const drafts = [];
+  const request = async path => {
+    if (path === '/git/ref/heads/main') return { object: { sha: commit } };
+    if (path === '/git/matching-refs/tags/macos-v') return [];
+    if (path.startsWith('/releases?')) return drafts;
+    assert.ok(path.startsWith('/actions/workflows/desktop-release.yml/runs?'));
+    return { workflow_runs: [run] };
+  };
+  await assert.rejects(checkMacRelease(request, desktopRelease('win32'), commit), /Mac/);
+  await assert.rejects(checkMacRelease(request, info, 'b'.repeat(40)), /main/);
+  await assert.rejects(checkMacRelease(request, info, commit), /云端发布/);
+  run.status = 'completed';
+  run.conclusion = 'failure';
+  drafts.push({ tag_name: info.tag, draft: true });
+  await assert.rejects(checkMacRelease(request, info, commit), /草稿/);
+  drafts.pop();
+  await checkMacRelease(request, info, commit);
 });
 
 for (const platform of ['darwin', 'win32']) {
