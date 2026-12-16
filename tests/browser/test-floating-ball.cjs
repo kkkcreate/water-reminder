@@ -14,7 +14,7 @@ const assert=require('node:assert/strict');
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
-  const page=await browser.newPage({viewport:{width:182,height:256}}),errors=[];
+  const page=await browser.newPage({viewport:{width:226,height:396}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{
    window.fixture={settings:{goal:2000},goals:{'2020-01-01':2000},records:[]};window.drags=0;window.addCalls=0;window.drinkAmount=200;window.addFail=false;
@@ -35,6 +35,21 @@ const assert=require('node:assert/strict');
   await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html`);
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='0%');
   const ball=page.locator('#water-ball');
+  const dialog=page.getByRole('dialog'),cat=page.locator('#miaomiao');
+  async function checkSummary(labels){
+   await dialog.waitFor({state:'visible',timeout:4000});
+   assert.deepEqual(await dialog.locator('p').allTextContents(),labels);
+   assert.ok(await dialog.evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    return rect.left>=0&&rect.right<=innerWidth&&el.querySelector('.kitty').getBoundingClientRect().top>=0&&
+     rect.bottom+12<=document.querySelector('#miaomiao').getBoundingClientRect().top&&
+     [...el.querySelectorAll('p')].every(line=>line.scrollWidth<=line.clientWidth);
+   }),'气泡和猫耳完整显示在喵喵头顶，文字不溢出');
+  }
+  await cat.dblclick();
+  await checkSummary(['今天的第一杯在等你哦～','今天喝了 0 ml','还差 2000 ml，慢慢喝喵']);
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.isVisible(),false);
   await page.evaluate(()=>{
    window.qingyinMacDrag=true;window.moves=0;window.selected=false;
    document.addEventListener('selectionchange',()=>{if(getSelection().toString())window.selected=true;});
@@ -45,9 +60,9 @@ const assert=require('node:assert/strict');
     !el.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true}));
   })),true,'禁止选中球内所有文字');
   // 直接按下，快速横穿百分比和提示文字，不预先点击激活。
-  for(const [x,y] of [[70,160],[102,58],[70,187]]){
+  for(const [x,y] of [[92,300],[124,198],[92,327]]){
    const before=await page.evaluate(()=>moves);
-   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(24,190);
+   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(46,330);
    assert.equal(await page.evaluate(()=>getSelection().toString()),'');
    await page.mouse.up();
    assert.ok(await page.evaluate(()=>moves)>before,'首次按下即可拖动');
@@ -89,15 +104,14 @@ const assert=require('node:assert/strict');
   }
   await page.evaluate(()=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount:1000}];fixture.goals[new Date().toLocaleDateString('sv-SE')]=1000;publish();});
   assert.equal(await page.locator('#percentage').textContent(),'100%');
-  await page.mouse.click(72,184);assert.equal(await page.evaluate(()=>drags),0);
-  await page.mouse.move(72,184);await page.mouse.down();await page.mouse.move(84,190,{steps:3});await page.mouse.up();
+  await page.mouse.click(94,324);assert.equal(await page.evaluate(()=>drags),0);
+  await page.mouse.move(94,324);await page.mouse.down();await page.mouse.move(106,330,{steps:3});await page.mouse.up();
   assert.equal(await page.evaluate(()=>drags),1);
   await page.waitForTimeout(450);
   await page.evaluate(()=>{fixture.goals[new Date().toLocaleDateString('sv-SE')]=2000;fixture.records=[{id:'before',day:new Date().toLocaleDateString('sv-SE'),amount:1000}];publish();});
   await page.waitForTimeout(1200);
-  const cat=page.locator('#miaomiao');
-  assert.deepEqual(await ball.boundingBox(),{x:10,y:122,width:124,height:124});
-  assert.deepEqual(await cat.boundingBox(),{x:60,y:8,width:112,height:212});
+  assert.deepEqual(await ball.boundingBox(),{x:32,y:262,width:124,height:124});
+  assert.deepEqual(await cat.boundingBox(),{x:82,y:148,width:112,height:212});
   await page.evaluate(async()=>{
    const el=document.querySelector('#miaomiao'),image=new Image();
    image.src=getComputedStyle(el).backgroundImage.split('"')[1];await image.decode();
@@ -109,6 +123,11 @@ const assert=require('node:assert/strict');
     if(frame!==poses.at(-1))poses.push(frame);
    }).observe(el,{attributes:true,attributeFilter:['style']});
   });
+  await page.mouse.dblclick(124,198);
+  await checkSummary(['上次喝了 1000 ml 哦～','今天已经喝了 1000 ml 啦','还差 1000 ml，慢慢喝喵']);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(()=>[addCalls,poses,fixture.records.length]),[0,[0],1],'双击喵喵只查看，不加水也不端杯');
+  await dialog.getByRole('button').click();
   await ball.dblclick();
   await page.waitForFunction(()=>fixture.records.length===2);
   assert.equal(await page.evaluate(()=>fixture.records.at(-1).amount),200);
@@ -117,15 +136,18 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#percentage').textContent(),'50%');
   await ball.dblclick();assert.equal(await page.evaluate(()=>addCalls),1);
   await page.waitForFunction(()=>poses.at(-1)>=2);
-  await page.mouse.move(102,58);await page.mouse.down();await page.mouse.move(113,63);
+  await page.mouse.move(124,198);await page.mouse.down();await page.mouse.move(135,203);
   await page.waitForFunction(()=>moves>0);
   const frozen=await page.evaluate(()=>poses.at(-1));
   await page.waitForTimeout(280);
   assert.equal(await page.evaluate(()=>poses.at(-1)),frozen,'拖动时停在当前姿势');
   await page.mouse.up();
   await page.waitForFunction(()=>poses.at(-1)===11);
+  assert.equal(await dialog.isVisible(),false,'端杯时不提前显示详情');
   await page.screenshot({path:path.join(out,'floating-ball-sip.png'),omitBackground:true});
   await page.waitForFunction(()=>poses.at(-1)===0);
+  await checkSummary(['咕嘟～这次喝了 200 ml','今天已经喝了 1200 ml 啦','还差 800 ml，慢慢喝喵']);
+  await page.screenshot({path:path.join(out,'floating-ball-summary.png'),omitBackground:true});
   assert.deepEqual(await page.evaluate(()=>poses),[0,1,2,3,4,5,6,7,8,9,10,11,10,9,8,7,6,5,4,3,2,1,0]);
   assert.equal(await page.evaluate(()=>addCalls),1);
   const middle=Number((await page.locator('#percentage').textContent()).replace('%',''));
@@ -136,8 +158,13 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#percentage').textContent(),'60%');
   assert.equal(await page.locator('#rain-canvas').isVisible(),false);
   assert.equal(await ball.getAttribute('title'),null);
+  assert.equal(await dialog.isVisible(),false,'饮水详情应自动收起');
+  await cat.dblclick();
+  await checkSummary(['上次喝了 200 ml 哦～','今天已经喝了 1200 ml 啦','还差 800 ml，慢慢喝喵']);
+  await page.screenshot({path:path.join(out,'floating-ball-query.png'),omitBackground:true});
   await page.evaluate(()=>{window.addFail=true;});await ball.dblclick();
   await page.waitForFunction(()=>document.querySelector('#caption').textContent==='记录失败，请重试');
+  assert.equal(await dialog.isVisible(),false,'保存失败不显示成功详情');
   assert.equal(await page.evaluate(()=>fixture.records.length),2);
   assert.equal(await page.locator('#percentage').textContent(),'60%');
   assert.equal(await page.locator('#rain-canvas').isVisible(),false);
@@ -146,6 +173,8 @@ const assert=require('node:assert/strict');
   await page.waitForFunction(()=>fixture.records.length===3&&document.querySelector('#water-ball').getAttribute('aria-busy')==='false');
   assert.equal(await page.evaluate(()=>fixture.records.at(-1).amount),350);
   assert.equal(await page.locator('#percentage').textContent(),'77%');
+  await checkSummary(['咕嘟～这次喝了 350 ml','今天已经喝了 1550 ml 啦','还差 450 ml，慢慢喝喵']);
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(()=>poses.length),23,'保存失败和减少动态效果时均不播放');
   assert.equal(await page.locator('#rain-canvas').isVisible(),false);
@@ -168,6 +197,8 @@ const assert=require('node:assert/strict');
   await page.evaluate(()=>{window.rainEvents=0;window.addEventListener('water-rain',event=>{if(event.detail.raining)window.rainEvents++;});});
   await ball.dblclick();
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='130%');
+  await checkSummary(['咕嘟～这次喝了 350 ml','今天已经喝了 2600 ml 啦','目标达成！主人好棒喵～']);
+  await page.screenshot({path:path.join(out,'floating-ball-goal.png'),omitBackground:true});
   assert.equal(await page.evaluate(()=>rainEvents),0,'满水后双击仍记账，但不能再开始下雨');
   assert.equal(await page.locator('#rain-canvas').isVisible(),false);
   assert.equal(await ball.getAttribute('aria-busy'),'false');

@@ -8,6 +8,8 @@
   const context = rain.getContext('2d');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const cat = document.getElementById('miaomiao');
+  const dialog = document.getElementById('drink-summary');
+  const closeButton = dialog.querySelector('button');
   const stage = ball.parentElement;
   // 对应第六版预览 8.71–10.96 秒的端杯段。每项为原画序号和停留毫秒数。
   const sipSequence = [
@@ -15,7 +17,7 @@
     [11,380],
     [10,130], [9,110], [8,100], [7,70], [6,70], [5,70], [4,70], [3,70], [2,80], [1,100]
   ];
-  let dragging = false, sipStep = -1, sipRequest, sipPrevious, elapsed = 0;
+  let dragging = false, sipStep = -1, sipRequest, sipPrevious, elapsed = 0, sipRecord;
 
   // 原画为四列三行，整帧切换。低帧率时延长播放，不跨过中间姿势。
   function showSipFrame(index) {
@@ -28,22 +30,30 @@
     if (elapsed >= duration) {
       elapsed -= duration;
       sipStep++;
-      if (sipStep === sipSequence.length) { resetSip(); return; }
+      if (sipStep === sipSequence.length) { finishSip(); return; }
       showSipFrame(sipSequence[sipStep][0]);
     }
     sipRequest = requestAnimationFrame(advanceSip);
   }
   function resetSip() {
     cancelAnimationFrame(sipRequest);
+    sipRecord = undefined;
     sipPrevious = undefined; sipStep = -1; elapsed = 0;
     showSipFrame(0);
   }
-  function drink() {
-    if (motion.matches || document.hidden || sipStep >= 0) return;
+  function finishSip() {
+    const record = sipRecord;
+    resetSip();
+    if (record) showSummary(record);
+  }
+  function drink(record) {
+    if (document.hidden) return;
+    if (motion.matches) { showSummary(record); return; }
+    sipRecord = record;
     sipStep = 0;
     if (!dragging) sipRequest = requestAnimationFrame(advanceSip);
   }
-  motion.addEventListener('change', resetSip);
+  motion.addEventListener('change', finishSip);
   let state, displayedAmount = 0, displayedGoal = 2000, saving = false, animation, frame, rainStarted = 0, previous = 0, errorUntil = 0;
   let drops = [], splashes = [], raining = false, pointer, dragUntil = 0, stateKey, introUntil = 0, introPending = false, saveSerial = 0;
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -53,8 +63,59 @@
     const date = new Date();
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     const goalDay = Object.keys(next.goals).filter(key => key <= day).sort().at(-1);
-    return {amount:next.records.filter(record => record.day === day).reduce((sum, record) => sum + record.amount, 0), goal:Number(next.goals[goalDay] || next.settings.goal), key:`${day}:${next.account?.user.id ?? 'local'}`};
+    const today = next.records.filter(record => record.day === day);
+    return {today, amount:today.reduce((sum, record) => sum + record.amount, 0), goal:Number(next.goals[goalDay] || next.settings.goal), key:`${day}:${next.account?.user.id ?? 'local'}`};
   }
+  let dismissTimer, dialogRecord;
+  function hideSummary() {
+    clearTimeout(dismissTimer);
+    dialog.hidden = true;
+    dialogRecord = undefined;
+  }
+  function updateLine(id, prefix, amount, suffix = '') {
+    const line = document.getElementById(id);
+    // 避免每秒的相同状态广播触发屏幕阅读器重复播报。
+    if (amount === undefined) {
+      if (line.textContent !== prefix) line.textContent = prefix;
+      return;
+    }
+    if (line.textContent === `${prefix}${amount} ml${suffix}`) return;
+    const value = document.createElement('strong');
+    const unit = document.createElement('small');
+    unit.textContent = 'ml';
+    value.append(`${amount} `, unit);
+    line.replaceChildren(prefix, value, suffix);
+  }
+  function renderSummary({today, amount, goal}) {
+    // 取实际记录，水位动画中的百分比和云端同步前后的差值都不能代表本次饮水量。
+    const current = dialogRecord && today.find(item => item.id === dialogRecord.id);
+    const last = current ?? today.reduce((latest, item) =>
+      Date.parse(latest?.at) > Date.parse(item.at) ? latest : item, null);
+    if (current) updateLine('drink-amount', '咕嘟～这次喝了 ', current.amount);
+    else if (last) updateLine('drink-amount', '上次喝了 ', last.amount, ' 哦～');
+    else updateLine('drink-amount', '今天的第一杯在等你哦～');
+    updateLine('drink-total', amount ? '今天已经喝了 ' : '今天喝了 ', amount, amount ? ' 啦' : '');
+    if (amount >= goal) updateLine('drink-remaining', '目标达成！主人好棒喵～');
+    else updateLine('drink-remaining', '还差 ', goal - amount, '，慢慢喝喵');
+  }
+  function showSummary(record) {
+    if (!state || document.hidden || dragging || (!record && performance.now() < dragUntil)) return;
+    const value = summary(state);
+    if (value.key !== stateKey) return;
+    hideSummary();
+    dialogRecord = record;
+    renderSummary(value);
+    dialog.hidden = false;
+    dismissTimer = setTimeout(hideSummary, 5000);
+  }
+  closeButton.addEventListener('click', hideSummary);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') hideSummary(); });
+  cat.addEventListener('dblclick', event => {
+    if (event.button === 0) { event.preventDefault(); showSummary(); }
+  });
+  cat.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showSummary(); }
+  });
   function level(amount, goal) {
     const ratio = goal > 0 ? Math.max(0, amount / goal) : 0;
     if (ratio >= 1) return -12;
@@ -99,13 +160,14 @@
     if (oldKey && value.key !== oldKey) {
       const fromLevel = new DOMMatrixReadOnly(getComputedStyle(water).transform).m42 / 124 * 100;
       const ratio = displayedGoal > 0 ? displayedAmount / displayedGoal : 0;
-      introPending = false; saveSerial++; saving = false; stopEffects(); resetSip();
+      introPending = false; saveSerial++; saving = false; stopEffects(); resetSip(); hideSummary();
       // 不同账户的目标可能不同，保留画面中的比例，再过渡到新账户的后台快照。
       displayedAmount = ratio * value.goal; displayedGoal = value.goal;
       if (motion.matches || document.hidden) { paint(value.amount, value.goal); return; }
       beginFill(value, fromLevel, value.amount < displayedAmount ? 'drain' : 'sync');
       startEffects('sync'); return;
     }
+    if (!dialog.hidden) renderSummary(value);
     if (first && value.amount > 0 && !motion.matches) introPending = true;
     if (introPending) { if (document.hidden) paint(0, value.goal, 100); else startIntro(value); return; }
     // 原生窗口每秒广播状态；保存响应和重复广播不能让水位提前跳到终点。
@@ -234,7 +296,8 @@
   if (!api) return;
   document.addEventListener('contextmenu', event => event.preventDefault());
   async function addDrink() {
-    if (!state || saving || dragging || animation && animation.mode !== 'drain' && performance.now() >= introUntil || performance.now() < dragUntil) return;
+    if (!state || saving || sipStep >= 0 || dragging || animation && animation.mode !== 'drain' && performance.now() >= introUntil || performance.now() < dragUntil) return;
+    hideSummary();
     const origin = summary(state).key;
     const request = ++saveSerial;
     const alreadyFull = displayedAmount >= displayedGoal;
@@ -247,7 +310,7 @@
       saving = false;
       if (summary(state).key !== origin || summary(next).key !== origin) { stopEffects(); const current = summary(state); paint(current.amount, current.goal); return; }
       state = next; const target = summary(next);
-      drink();
+      drink(target.today.at(-1));
       if (alreadyFull && target.amount >= target.goal || motion.matches || document.hidden) { stopEffects(); paint(target.amount, target.goal); return; }
       beginFill(target, new DOMMatrixReadOnly(getComputedStyle(water).transform).m42 / 124 * 100, target.amount < displayedAmount ? 'drain' : 'fill');
     } catch (error) {
@@ -307,7 +370,7 @@
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) stage.addEventListener(type, clearPointer);
   window.addEventListener('blur', clearPointer);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { resetSip(); clearPointer({}); }
+    if (document.hidden) { resetSip(); hideSummary(); clearPointer({}); }
     if (document.hidden && animation) { stopEffects(); const current = summary(state); paint(current.amount, current.goal); }
     else if (!document.hidden && introPending && state) startIntro(summary(state));
   });

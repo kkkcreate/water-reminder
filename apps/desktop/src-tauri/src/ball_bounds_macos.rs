@@ -104,7 +104,7 @@ mod tests {
                 tauri::PhysicalSize::new(WIDTH * 2, HEIGHT * 2),
                 &area
             ),
-            PhysicalPosition::new(-364, 568)
+            PhysicalPosition::new(-452, 288)
         );
         assert_eq!(
             constrain(

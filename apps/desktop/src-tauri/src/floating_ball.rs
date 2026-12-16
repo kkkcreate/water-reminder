@@ -1,9 +1,9 @@
 use std::{fs, path::PathBuf, sync::Mutex};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
-// 与悬浮球页面的整体画布对应，预留端杯动作的完整范围。
-pub const WIDTH: u32 = 182;
-pub const HEIGHT: u32 = 256;
+// 猫娘和水球固定在底部，顶部留出气泡和猫耳，显示详情时不移动窗口。
+pub const WIDTH: u32 = 226;
+pub const HEIGHT: u32 = 396;
 
 pub struct FloatingBall {
     file: PathBuf,
