@@ -35,7 +35,7 @@ test('共用资源一致，平台专属文件互不打包', () => {
     assert.deepEqual(fs.readFileSync(path.join(web, file)), fs.readFileSync(path.join(desktop, file)));
   }
   for (const [own, other, files] of [
-    [web, desktop, ['notification-sw.js', 'js/web-bridge.js', 'js/web-notifications.js']],
+    [web, desktop, ['notification-sw.js', 'js/web-bridge.js', 'js/web-notifications.js', 'js/web-download.js', 'styles/web-download.css']],
     [desktop, web, ['js/bridge.js', 'reminder.html', 'floating-ball.html', 'js/fish.js', 'assets/miaomiao-sip.webp']]
   ]) {
     for (const file of files) {
@@ -52,6 +52,8 @@ test('同步只输出网页资源，保留独立后台且可重复执行', t => 
   sync();
   const first = read(dest, 'index.html');
   assert.match(first, /js\/app\.js\?v=[a-f0-9]{12}/);
+  assert.match(first, /js\/web-download\.js\?v=[a-f0-9]{12}/);
+  assert.match(first, /styles\/web-download\.css\?v=[a-f0-9]{12}/);
   assert.ok(!fs.existsSync(path.join(dest, 'js/bridge.js')));
   fs.writeFileSync(path.join(dest, 'admin.html'), '<script src="js/admin.js"></script>');
   fs.writeFileSync(path.join(dest, 'js/admin.js'), 'void 0');

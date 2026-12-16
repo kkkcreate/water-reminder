@@ -4,13 +4,15 @@ const path = require('node:path');
 const shared = path.join(__dirname, 'src');
 
 // 两个应用使用同一份页面模板，平台脚本在共用业务逻辑之前加载。
-module.exports = function createClient({ directory, version, scripts }) {
+module.exports = function createClient({ directory, version, scripts, styles = [] }) {
   const source = path.join(directory, 'src');
   const dist = path.join(directory, 'dist');
   function build(output = dist) {
     const template = fs.readFileSync(path.join(shared, 'index.html'), 'utf8');
     const tags = scripts.map(file => `<script src="js/${file}"></script>`).join('');
-    const html = template.replace('{{version}}', version()).replace('{{platformScripts}}', tags);
+    const links = styles.map(file => `<link rel="stylesheet" href="styles/${file}">`).join('');
+    const html = template.replace('{{version}}', version())
+      .replace('{{platformStyles}}', links).replace('{{platformScripts}}', tags);
     // 只清理本应用生成的目录，外部调用者可指定空的测试目录。
     if (output === dist) fs.rmSync(dist, { recursive: true, force: true });
     fs.cpSync(shared, output, { recursive: true });

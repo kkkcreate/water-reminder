@@ -39,6 +39,8 @@
 - Windows 10 / 11 x64 可选 MSI 安装包或独立 EXE。缺少 WebView2 时安装器会联网下载。
 - macOS 12 及以上仅支持 Apple 芯片。打开 DMG 后将「轻饮」拖入「应用程序」，推出磁盘映像再启动。菜单栏可打开主窗口或退出。
 
+网页版 3.10.13 在 macOS 下载按钮下新增「首次安装指南」。当前 Mac 版尚未经过 Apple 公证。如果系统提示无法验证开发者，请先确认安装包来自官网且未被修改，再按指南为「轻饮」单独允许打开。若提示应用已损坏或含有恶意软件，请勿打开。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
+
 Windows 升级时请先从旧客户端托盘菜单退出，再正常运行新版，避免两个版本同时提醒、写入同一份本地数据。本次构建使用带版本号的独立程序，保留原来的 `dist/qingyin.exe`。如果开启开机启动，新版正常启动会将启动项更新到新版路径，之后不要随意移动免安装程序。
 
 不登录也能继续使用本地版全部功能。Windows 的本地数据位于 `%APPDATA%/water-reminder/water-data.json`，Mac 位于 `~/Library/Application Support/com.qingyin.water/water-data.json`。升级前可先导出备份。
