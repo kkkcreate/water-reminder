@@ -12,6 +12,7 @@
    this.random=random;this.x=62;this.y=93;this.angle=0;this.turnRate=0;this.speed=14;this.vx=14;this.vy=0;
    this.phase=0;this.time=0;this.nextTurn=0;this.nextJump=10+random()*14;this.mode='swim';this.modeTime=0;
    this.target={x:75,y:94};this.surface=62;this.scale=1;this.visible=true;this.ripples=[];this.drops=[];
+   this.surfaceAt=()=>this.surface;
    this.bend=0;this.turnIntent=0;this.waveAmplitude=.72;this.beat=8;this.raining=false;this.returnAfterRain=false;this.spine=[];this.updateSpine(0);
   }
   setRaining(value){
@@ -88,7 +89,7 @@
    const landingAngle=this.jumpDirection>0?1.12:Math.PI-1.12;
    this.flightRotation=wrap(landingAngle-this.angle);
    // 轨迹由出水动量决定，姿态用独立缓动曲线，不在最高点追着速度突然翻头。
-   const distance=Math.max(0,this.surface-9*this.scale-this.y);
+   const distance=Math.max(0,this.surfaceAt(this.x)-9*this.scale-this.y);
    this.flightDuration=(-this.vy+Math.sqrt(this.vy*this.vy+320*distance))/160;
   }
   chooseTarget(surface){
@@ -101,7 +102,7 @@
   enter(mode){this.mode=mode;this.modeTime=0;if(mode==='burst')this.noseExited=false;}
   splash(strength,x=this.x){
    this.ripples.push({x,age:0,strength});
-   for(let i=0;i<5;i++)this.drops.push({x,y:this.surface,vx:(this.random()-.5)*30*strength,vy:-(12+this.random()*18)*strength,age:0});
+   for(let i=0;i<5;i++)this.drops.push({x,y:this.surfaceAt(x),vx:(this.random()-.5)*30*strength,vy:-(12+this.random()*18)*strength,age:0});
   }
   steer(angle,speed,dt,agility=2.8){
    const desired=clamp(wrap(angle-this.angle)*2.9,-agility,agility);
@@ -121,7 +122,7 @@
    if(reduced){this.x=62;this.y=Math.max(87,surface+9);this.angle=0;this.turnRate=0;this.turnIntent=0;this.speed=14;this.vx=14;this.vy=0;this.beat=8;this.phase=0;this.enter('swim');this.ripples=[];this.drops=[];this.updateSpine(0,true);return;}
    this.time+=dt;this.modeTime+=dt;
    this.ripples=this.ripples.filter(r=>(r.age+=dt)<.9);
-   this.drops=this.drops.filter(d=>{d.age+=dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy+=150*dt;return d.age<.6&&d.y<surface+1;});
+   this.drops=this.drops.filter(d=>{d.age+=dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy+=150*dt;return d.age<.6&&d.y<this.surfaceAt(d.x)+1;});
    const canJump=this.jumpAllowed!==false&&(this.raining?surface>32&&surface<102:surface>36&&surface<78);
    if(['prepare','burst'].includes(this.mode)&&(!canJump&&!(this.mode==='burst'&&this.noseExited)||this.modeTime>12)){
     this.enter('swim');this.nextJump=this.time+12;this.nextTurn=0;
@@ -133,7 +134,7 @@
     this.angle=wrap(this.angle+rotation);this.turnRate=dt?rotation/dt:0;this.speed=Math.hypot(this.vx,this.vy);
    }else if(this.mode==='dive'){
     // 鱼头接触水面后，水阻随浸入比例增加；尾巴仍在空中时不立即恢复巡游。
-    const contact=this.contactPoints(),wet=contact.filter(p=>p.y>=surface).length/contact.length;
+    const contact=this.contactPoints(),wet=contact.filter(p=>p.y>=this.surfaceAt(p.x)).length/contact.length;
     const damping=Math.exp(-dt*(1.5+wet*3));
     const targetAngle=Math.atan2(.9,this.jumpDirection);
     this.turnRate+=(clamp(wrap(targetAngle-this.angle)*3,-2,2)-this.turnRate)*(1-Math.exp(-dt*8));
@@ -178,7 +179,7 @@
      // 根据前方距离提前绕开球壁和水面，不依靠碰壁后反弹或瞬间翻面。
      const look=this.raining&&this.mode==='prepare'?6*this.scale+this.speed*.15:12*this.scale+this.speed*.6;
      const px=this.x+Math.cos(this.angle)*look,py=this.y+Math.sin(this.angle)*look;
-     if(Math.hypot(px-62,py-62)>46||py<surface+8*this.scale){
+     if(Math.hypot(px-62,py-62)>46||py<this.surfaceAt(px)+8*this.scale){
       const safeY=Math.min(103,Math.max(surface+18,78));
       desiredAngle=Math.atan2(safeY-this.y,62-this.x);desiredSpeed=Math.min(desiredSpeed,this.raining?20:12);
      }
@@ -205,19 +206,20 @@
    const nose=this.worldPoint(this.spine[0]);
    if(this.mode==='burst'){
     const contacts=this.contactPoints();
-    if(!this.noseExited&&nose.y<surface){this.noseExited=true;this.splash(.45,nose.x);}
-    if(Math.max(...contacts.map(p=>p.y))<surface&&this.vy<-15)this.beginFlight();
-   }else if(this.mode==='jump'&&this.vy>0&&nose.y>=surface){
+    if(!this.noseExited&&nose.y<this.surfaceAt(nose.x)){this.noseExited=true;this.splash(.45,nose.x);}
+    if(contacts.every(p=>p.y<this.surfaceAt(p.x))&&this.vy<-15)this.beginFlight();
+   }else if(this.mode==='jump'&&this.vy>0&&nose.y>=this.surfaceAt(nose.x)){
     this.enter('dive');this.splash(.9,nose.x);
    }
 
   }
-  draw(context){
+  draw(context,waterPath){
    const palette=this.palette||palettes[0];
-   const surface=this.surface;
-   for(const r of this.ripples){const p=r.age/.9;context.strokeStyle=`rgba(231,244,232,${(1-p)*.8})`;context.lineWidth=.8;context.beginPath();context.ellipse(r.x,surface+1,3+p*16*r.strength,1+p*2.5,0,0,Math.PI*2);context.stroke();}
+   for(const r of this.ripples){const p=r.age/.9;context.strokeStyle=`rgba(231,244,232,${(1-p)*.8})`;context.lineWidth=.8;context.beginPath();context.ellipse(r.x,(this.surfaceAt?.(r.x)??this.surface)+1,3+p*16*r.strength,1+p*2.5,0,0,Math.PI*2);context.stroke();}
    context.fillStyle='#dceee1';for(const d of this.drops){context.globalAlpha=Math.max(0,1-d.age/.6);context.beginPath();context.arc(d.x,d.y,.8,0,Math.PI*2);context.fill();}context.globalAlpha=1;
-   context.save();context.translate(this.x,this.y);context.rotate(this.angle);context.scale(this.scale,this.scale);
+   context.save();
+   if(waterPath&&(this.mode==='swim'||this.mode==='prepare'))context.clip(waterPath);
+   context.translate(this.x,this.y);context.rotate(this.angle);context.scale(this.scale,this.scale);
    // 身体两侧由脊椎法线展开，头、躯干、尾柄与鱼鳍共享同一套弯曲骨架。
    const spine=this.spine,widths=bodyWidths;
    const offset=(point,side,distance)=>({x:point.x-Math.sin(point.angle)*distance*side,y:point.y+Math.cos(point.angle)*distance*side});
@@ -290,7 +292,7 @@
     for(let pass=0;pass<3;pass++){
      let correction={x:0,y:0,length:0};
      for(const p of this.hull(fish)){
-      const distance=Math.hypot(p.x-62,p.y-62),radial=distance-59,depth=fish.recovering||fish.mode==='burst'?0:surface+3-p.y;
+      const distance=Math.hypot(p.x-62,p.y-62),radial=distance-59,depth=fish.mode==='burst'?0:fish.surfaceAt(p.x)+3-p.y;
       if(radial>correction.length)correction={x:-(p.x-62)*radial/distance,y:-(p.y-62)*radial/distance,length:radial};
       if(depth>correction.length)correction={x:0,y:depth,length:depth};
      }
@@ -300,7 +302,7 @@
     return;
    }
    // 将整条鱼的包围圆留在水体中，为摆尾、转身和波面起伏预留空间。
-   const shallow=fish.recovering||fish.mode==='prepare'||fish.mode==='burst';
+   const shallow=fish.mode==='prepare'||fish.mode==='burst';
    const radius=60-this.radius(fish),depth=surface+(shallow?5*fish.scale:this.radius(fish)+2);
    const minimum=Math.min(fish.draining?Math.min(fish.y,depth):depth,62+radius);
    const distance=Math.hypot(fish.x-62,fish.y-62);
@@ -350,7 +352,7 @@
       this.advance(pose,turn,pace,step);
       const ends=this.capsule(pose),radius=7*pose.scale;
       let wall=Infinity;
-      for(const p of ends)wall=Math.min(wall,60-Math.hypot(p.x-62,p.y-62)-radius,fish.recovering?Infinity:p.y-fish.surface-radius-2);
+      for(const p of ends)wall=Math.min(wall,60-Math.hypot(p.x-62,p.y-62)-radius,p.y-fish.surfaceAt(p.x)-radius-2);
       cost+=this.danger(wall)/(1+i*.1);
       if(peers[i]){
        const gap=this.clearance(pose,peers[i]);
@@ -453,7 +455,7 @@
     if(bFree)move(b,nx*overlap*share,ny*overlap*share);
    }
   }
-  step(delta,surface,progress,raining=false,reduced=false,draining=false){
+  step(delta,surface,progress,raining=false,reduced=false,draining=false,surfaceAt=()=>surface){
    const dt=clamp(delta,0,.04);this.time+=dt;this.raining=raining&&progress<1&&!reduced;
    const falling=Math.max(0,surface-(this.lastSurface??surface));this.lastSurface=surface;
    if(draining)this.owner=null;
@@ -477,7 +479,7 @@
     this.owner=candidates.find(fish=>fish.id===this.preferred)||candidates[0]||null;
    }
    for(const fish of this.fish){
-    const oldMode=fish.mode;
+    fish.surfaceAt=surfaceAt;
     if(draining&&!fish.draining){fish.enter('swim');fish.nextTurn=fish.time+4;fish.nextJump=fish.time+6;}
     fish.draining=draining;
     // 水位下降时让鱼随水体下移并主动向深处游，避免水面退下后留在空中。
@@ -491,12 +493,7 @@
     }else if(fish.entry)this.enter(fish,dt,surface);
     else{
      fish.step(dt,surface);
-     if(fish.mode==='swim'){
-      // 雨停或刚入水时先自行向下游，不能立即把中心挪到巡游水深。
-      if(oldMode!=='swim')fish.recovering=true;
-      if(fish.y>=surface+this.radius(fish)+2)fish.recovering=false;
-      this.confine(fish,surface);
-     }
+     if(fish.mode==='swim'||fish.mode==='prepare')this.confine(fish,surface);
     }
    }
    this.separate(surface);
@@ -507,24 +504,25 @@
  const canvas=document.getElementById('fish-canvas');if(!canvas)return;
  const context=canvas.getContext('2d'),school=new FishSchool(),motion=matchMedia('(prefers-reduced-motion: reduce)');
  let generation;
- const water=document.querySelector('.water'),ball=document.getElementById('water-ball');
+ const ball=document.getElementById('water-ball');
+ const wavePath=new Path2D(ball.querySelector('.wave-front path').getAttribute('d'));
  let previous=0,frame;
  function draw(now){
   const dt=previous?(now-previous)/1000:0;previous=now;
   const ratio=Math.min(2,window.devicePixelRatio||1);
   if(canvas.width!==Math.round(124*ratio)){canvas.width=Math.round(124*ratio);canvas.height=Math.round(124*ratio);}
   context.setTransform(ratio,0,0,ratio,0,0);context.clearRect(0,0,124,124);
-  const surface=new DOMMatrixReadOnly(getComputedStyle(water).transform).m42;
+  const {level,shift,at}=window.readWaterSurface();
   if(generation!==ball.dataset.generation){generation=ball.dataset.generation;school.reset();}
   const draining=ball.dataset.draining==='true';
-  school.step(dt,surface,Number(ball.dataset.progress)||0,ball.dataset.raining==='true',motion.matches,draining);
+  school.step(dt,level,Number(ball.dataset.progress)||0,ball.dataset.raining==='true',motion.matches,draining,at);
   ball.dataset.fishCount=String(school.fish.length);
+  if(!school.fish.length||ball.dataset.empty==='true'){frame=requestAnimationFrame(draw);return;}
   context.save();context.beginPath();context.arc(62,62,60,0,Math.PI*2);context.clip();
-  for(const fish of school.fish){
-   context.save();
-   if(draining||fish.exit){context.beginPath();context.rect(0,surface+6,124,124);context.clip();}
-   fish.draw(context);context.restore();
-  }
+  // 进出场和水位突变时按实际 SVG 边缘裁剪鱼身，保留跃水和水花。
+  const waterPath=new Path2D();
+  waterPath.addPath(wavePath,new DOMMatrix().translate(shift,level-8));
+  for(const fish of school.fish)fish.draw(context,waterPath);
   context.restore();
   frame=requestAnimationFrame(draw);
  }

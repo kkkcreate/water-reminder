@@ -58,6 +58,18 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#fish-entry-canvas, #vortex-canvas').count(),0,'不能保留球外鱼层或漩涡层');
   const animation=await page.locator('.wave-front').evaluate(el=>({timing:getComputedStyle(el).animationTimingFunction,direction:getComputedStyle(el).animationDirection}));
   assert.deepEqual(animation,{timing:'linear',direction:'normal'});
+  const heights=await page.evaluate(()=>{
+   const wave=document.querySelector('.wave-front'),flow=wave.getAnimations()[0];
+   flow.pause();
+   const samples=[0,950,1900].map(time=>{
+    flow.currentTime=time;
+    const {level,at}=readWaterSurface();
+    return [0,31,62,93,124].map(x=>Math.round(at(x)-level));
+   });
+   flow.play();
+   return samples;
+  });
+  assert.deepEqual(heights,[[0,-6,0,6,0],[-6,0,6,0,-6],[0,6,0,-6,0]],'水深判断应跟随前层波浪的波峰、波谷和水平位移');
   for(const [amount,percent] of [[500,25],[1000,50],[1999,99],[2000,100],[2500,125],[0,0]]){
    await page.evaluate(amount=>{fixture.records=[{day:new Date().toLocaleDateString('sv-SE'),amount},{day:'2000-01-01',amount:5000}];publish();},amount);
    if(amount===0)await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false');

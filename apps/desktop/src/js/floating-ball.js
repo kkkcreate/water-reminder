@@ -123,18 +123,25 @@
     }
     paint(value.amount, value.goal);
   }
+  // 前层波浪的视口上移了 8 像素，路径的基线正好落在水层原点。
+  // 每帧只读取一次位移，同一条鱼的头、躯干和尾鳍分别按横坐标取水深。
+  function readWaterSurface() {
+    const level = new DOMMatrixReadOnly(getComputedStyle(water).transform).m42;
+    const shift = new DOMMatrixReadOnly(getComputedStyle(wave).transform).m41;
+    const at = x => {
+      const local = ((x - shift) % 124 + 124) % 124, t = (local % 62) / 62;
+      return level + (local < 62 ? -24 : 24) * t * (1 - t);
+    };
+    return {level, shift, at};
+  }
+  window.readWaterSurface = readWaterSurface;
   function drawRain(now, dt, intensity) {
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     if (rain.width !== Math.round(124 * ratio)) { rain.width = Math.round(124 * ratio); rain.height = Math.round(124 * ratio); }
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, 124, 124);
     if (motion.matches) return;
-    const surface = new DOMMatrixReadOnly(getComputedStyle(water).transform).m42;
-    const shift = new DOMMatrixReadOnly(getComputedStyle(wave).transform).m41;
-    // 与前层 SVG 波浪使用相同的二次曲线，让雨滴和涟漪落在实时波面上。
-    const waveSurface = x => {
-      const local = ((x - shift) % 124 + 124) % 124, t = (local % 62) / 62;
-      return clamp(surface + (local < 62 ? -24 : 24) * t * (1 - t), 8, 121);
-    };
+    const {at} = readWaterSurface();
+    const waveSurface = x => clamp(at(x), 8, 121);
     context.lineCap = 'round'; context.lineWidth = .9;
     for (const drop of drops) {
       if (drop.wait > 0) { drop.wait -= dt; continue; }
