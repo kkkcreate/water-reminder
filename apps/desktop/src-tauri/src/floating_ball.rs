@@ -19,6 +19,7 @@ pub struct FloatingBall {
 pub enum Character {
     Miaomiao,
     Kurapika,
+    Random,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -33,7 +34,7 @@ fn read_companion(file: &std::path::Path) -> Companion {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or(Companion {
             character: Character::Miaomiao,
-            voice: true,
+            voice: false,
         })
 }
 
@@ -203,11 +204,13 @@ mod tests {
         let path = dir.join("companion.json");
         let initial = read_companion(&path);
         assert_eq!(initial.character, Character::Miaomiao);
-        assert!(initial.voice);
+        assert!(!initial.voice);
+        fs::write(&path, r#"{"character":"kurapika","voice":true}"#).unwrap();
+        assert!(read_companion(&path).voice);
         let mut current = initial;
         let custom = Companion {
-            character: Character::Kurapika,
-            voice: false,
+            character: Character::Random,
+            voice: true,
         };
         save_companion(&path, &mut current, custom).unwrap();
         assert_eq!(read_companion(&path), custom);

@@ -49,12 +49,12 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   }
   await switchAndCheck(true,20,80);
   await page.locator('#miaomiao').dblclick();
-  assert.deepEqual(await page.locator('#drink-summary p').allTextContents(),['上次喝了 800 ml 哦～','今天已经喝了 800 ml 啦','还差 200 ml，慢慢喝喵']);
+  assert.deepEqual(await page.locator('#drink-amount,#drink-total').allTextContents(),['上次喝了 800 ml 哦～','今日 800 ml　还差 200 ml']);
   await page.keyboard.press('Escape');
   await page.evaluate(()=>{remote.records.push({id:'other-device',day:remote.records[0].day,amount:100});});
   await page.locator('#water-ball').dblclick();
   await page.getByRole('dialog').waitFor({state:'visible'});
-  assert.deepEqual(await page.locator('#drink-summary p').allTextContents(),['咕嘟～这次喝了 200 ml','今天已经喝了 1100 ml 啦','目标达成！主人好棒喵～'],'其他设备同步的水量不应算进本次饮水');
+  assert.deepEqual(await page.locator('#drink-amount,#drink-total').allTextContents(),['咕嘟～这次喝了 200 ml','今日 1100 ml　已达标'],'其他设备同步的水量不应算进本次饮水');
   await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false',{},{timeout:12000});
   assert.equal(await page.locator('#percentage').textContent(),'110%');
   assert.deepEqual(await page.evaluate(()=>({remote:remote.records.reduce((sum,r)=>sum+r.amount,0),local:local.records.reduce((sum,r)=>sum+r.amount,0),requests})),{remote:1100,local:400,requests:[7]});

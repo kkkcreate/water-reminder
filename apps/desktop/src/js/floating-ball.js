@@ -11,18 +11,12 @@
   const dialog = document.getElementById('drink-summary');
   const closeButton = dialog.querySelector('button');
   const stage = ball.parentElement;
-  let isKurapika = false, voiceEnabled = false, dialogue;
-  // 对应第六版预览 8.71–10.96 秒的端杯段。每项为原画序号和停留毫秒数。
-  const sipSequence = [
-    [0,120], [1,80], [2,70], [3,70], [4,70], [5,70], [6,80], [7,110], [8,100], [9,100], [10,130],
-    [11,380],
-    [10,130], [9,110], [8,100], [7,70], [6,70], [5,70], [4,70], [3,70], [2,80], [1,100]
-  ];
+  let companion = miaomiao, voiceEnabled = false, dialogue, preference, daily;
   let dragging = false, sipStep = -1, sipRequest, sipPrevious, elapsed = 0, sipRecord;
 
   // 原画为四列三行，整帧切换。低帧率时延长播放，不跨过中间姿势。
   function showSipFrame(index) {
-    character.style.backgroundPosition = `${index % 4 / 3 * 100}% ${Math.floor(index / 4) * 50}%`;
+    character.style.backgroundPosition = sipPosition(index);
   }
   function advanceSip(now) {
     const duration = sipSequence[sipStep][1];
@@ -60,32 +54,52 @@
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const ease = t => t * t * (3 - 2 * t);
   const interpolate = (from, to, tangent, t) => from + (to - from) * ease(t) + tangent * t * (1 - t) ** 2;
+  function localDay(date = new Date()) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
   function summary(next) {
-    const date = new Date();
-    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const day = localDay();
     const goalDay = Object.keys(next.goals).filter(key => key <= day).sort().at(-1);
     const today = next.records.filter(record => record.day === day);
-    return {today, amount:today.reduce((sum, record) => sum + record.amount, 0), goal:Number(next.goals[goalDay] || next.settings.goal), key:`${day}:${next.account?.user.id ?? 'local'}`};
+    return {day, today, amount:today.reduce((sum, record) => sum + record.amount, 0), goal:Number(next.goals[goalDay] || next.settings.goal), key:`${day}:${next.account?.user.id ?? 'local'}`};
   }
   let dismissTimer, dialogRecord;
   function hideSummary() {
     clearTimeout(dismissTimer);
-    kurapika.stop();
+    companionVoice.stop();
     dialogue = undefined;
     dialog.hidden = true;
     dialogRecord = undefined;
   }
-  function applyCompanion(value) {
-    const next = value?.character === 'kurapika';
-    if (isKurapika !== next) {
+  // 只在悬浮球窗口抽取，按饮水记录的本地日期保存，重启或临时切换角色不重抽。
+  function dailyCharacter(day) {
+    if (daily?.day === day) return daily.character;
+    const key = 'qingyin.daily-companion';
+    try {
+      const saved = JSON.parse(localStorage.getItem(key));
+      if (saved?.day === day && ['miaomiao', 'kurapika'].includes(saved.character)) {
+        daily = saved;
+        return daily.character;
+      }
+    } catch (error) { console.warn('无法读取今日角色', error); }
+    daily = {day, character: Math.random() < .5 ? 'miaomiao' : 'kurapika'};
+    try { localStorage.setItem(key, JSON.stringify(daily)); }
+    catch (error) { console.warn('无法保存今日角色', error); }
+    return daily.character;
+  }
+  function applyCompanion(value, day = localDay()) {
+    preference = value;
+    const role = value?.character === 'random' ? dailyCharacter(day) : value?.character;
+    const next = role === 'kurapika' ? kurapika : miaomiao;
+    if (companion !== next) {
       hideSummary();
-      kurapika.reset();
-      isKurapika = next;
-      stage.dataset.character = next ? 'kurapika' : 'miaomiao';
-      character.setAttribute('aria-label', (next ? '酷拉皮卡' : '喵喵') + '，双击查看今日饮水，按住拖动');
+      companion.reset();
+      companion = next;
+      stage.dataset.character = next.character;
+      character.setAttribute('aria-label', next.name + '，双击查看今日饮水，按住拖动');
     }
-    voiceEnabled = next && value.voice !== false;
-    if (!voiceEnabled) kurapika.stop();
+    voiceEnabled = value?.voice === true;
+    if (!voiceEnabled) companionVoice.stop();
   }
   function volume(amount) {
     const value = document.createElement('strong');
@@ -109,26 +123,20 @@
     const current = dialogRecord && today.find(item => item.id === dialogRecord.id);
     const last = current ?? today.reduce((latest, item) =>
       Date.parse(latest?.at) > Date.parse(item.at) ? latest : item, null);
-    if (isKurapika) {
-      // 状态每秒刷新，只有主动打开气泡才选择下一句。
-      dialogue ??= kurapika.select({today, amount, goal}, current, last);
+    // 状态每秒刷新，只有主动打开气泡才选择下一句。
+    dialogue ??= companion.select({today, amount, goal}, current, last);
+    if (companion === kurapika) {
       updateLine('drink-amount', current ? '这杯 ' : last ? '上次 ' : '今天还没记录', last?.amount);
-      const total = document.getElementById('drink-total');
-      const rest = goal - amount;
-      if (total.dataset.progress !== `${amount}/${goal}`) {
-        total.dataset.progress = `${amount}/${goal}`;
-        total.replaceChildren('今日 ', volume(amount), ...(rest > 0 ? ['　还差 ', volume(rest)] : ['　已达标']));
-      }
-      updateLine('drink-remaining', dialogue.text);
-      return;
-    }
-    delete document.getElementById('drink-total').dataset.progress;
-    if (current) updateLine('drink-amount', '咕嘟～这次喝了 ', current.amount);
+    } else if (current) updateLine('drink-amount', '咕嘟～这次喝了 ', current.amount);
     else if (last) updateLine('drink-amount', '上次喝了 ', last.amount, ' 哦～');
     else updateLine('drink-amount', '今天的第一杯在等你哦～');
-    updateLine('drink-total', amount ? '今天已经喝了 ' : '今天喝了 ', amount, amount ? ' 啦' : '');
-    if (amount >= goal) updateLine('drink-remaining', '目标达成！主人好棒喵～');
-    else updateLine('drink-remaining', '还差 ', goal - amount, '，慢慢喝喵');
+    const total = document.getElementById('drink-total');
+    const rest = goal - amount;
+    if (total.dataset.progress !== `${amount}/${goal}`) {
+      total.dataset.progress = `${amount}/${goal}`;
+      total.replaceChildren('今日 ', volume(amount), ...(rest > 0 ? ['　还差 ', volume(rest)] : ['　已达标']));
+    }
+    updateLine('drink-remaining', dialogue.text);
   }
   function showSummary(record) {
     if (!state || document.hidden || dragging || (!record && performance.now() < dragUntil)) return;
@@ -140,8 +148,8 @@
     dialog.hidden = false;
     dismissTimer = setTimeout(hideSummary, 5000);
     if (voiceEnabled) {
-      if (!record) kurapika.activate();
-      kurapika.speak(dialogue, duration => {
+      if (!record) companionVoice.activate();
+      companionVoice.play(dialogue.url, duration => {
         clearTimeout(dismissTimer);
         dismissTimer = setTimeout(hideSummary, Math.max(5000, duration * 1000 + 400));
       });
@@ -195,12 +203,13 @@
     const first = !state, oldKey = stateKey;
     state = next;
     const value = summary(next);
+    if (preference?.character === 'random' && daily?.day !== value.day) applyCompanion(preference, value.day);
     stateKey = value.key;
     if (oldKey && value.key !== oldKey) {
       const fromLevel = new DOMMatrixReadOnly(getComputedStyle(water).transform).m42 / 124 * 100;
       const ratio = displayedGoal > 0 ? displayedAmount / displayedGoal : 0;
       introPending = false; saveSerial++; saving = false; stopEffects(); resetSip(); hideSummary();
-      kurapika.reset();
+      companion.reset();
       // 不同账户的目标可能不同，保留画面中的比例，再过渡到新账户的后台快照。
       displayedAmount = ratio * value.goal; displayedGoal = value.goal;
       if (motion.matches || document.hidden) { paint(value.amount, value.goal); return; }
@@ -338,7 +347,7 @@
   async function addDrink() {
     if (!state || saving || sipStep >= 0 || dragging || animation && animation.mode !== 'drain' && performance.now() >= introUntil || performance.now() < dragUntil) return;
     hideSummary();
-    if (voiceEnabled) kurapika.activate();
+    if (voiceEnabled) companionVoice.activate();
     const origin = summary(state).key;
     const request = ++saveSerial;
     const alreadyFull = displayedAmount >= displayedGoal;

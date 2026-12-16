@@ -3,7 +3,8 @@ const client = require('@qingyin/ui')({
   version: () => (process.platform === 'darwin'
     ? require('./src-tauri/tauri.macos.conf.json')
     : require('./src-tauri/tauri.conf.json')).version,
-  scripts: ['bridge.js']
+  scripts: ['bridge.js', 'companion.js', 'dialogue.js', 'companion-picker.js'],
+  styles: ['companion-picker.css']
 });
 
 if (require.main === module) {

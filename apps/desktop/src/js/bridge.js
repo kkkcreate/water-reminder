@@ -48,16 +48,20 @@ window.addEventListener('DOMContentLoaded',async()=>{
   for(const enabled of [true,false,originalBall]){await window.water.setFloatingBall(enabled);if(await window.water.floatingBallStatus()!==enabled)throw Error('悬浮球开关未保存');}
   const originalBallAmount=await window.water.floatingBallAmount();
   const companion=await window.water.floatingBallCompanion();
-  await window.water.setFloatingBallCompanion({character:'kurapika',voice:false});
+  await window.water.setFloatingBallCompanion({character:'random',voice:true});
   const changed=await window.water.floatingBallCompanion();
   await window.water.setFloatingBallCompanion(companion);
-  if(changed.character!=='kurapika'||changed.voice)throw Error('悬浮球角色或配音设置未保存');
+  if(changed.character!=='random'||!changed.voice)throw Error('悬浮球角色或配音设置未保存');
   // 在打包后的原生网页中检查资源路径和音频解码，全程不向系统扬声器输出。
-  const sprite=new Image();sprite.src='assets/kurapika-sip.webp';await sprite.decode();
-  if(sprite.naturalWidth*3!==sprite.naturalHeight*2)throw Error('酷拉皮卡动作图尺寸错误');
-  const audioFile=await fetch('assets/kurapika/again-1.mp3');
+  for(const role of [miaomiao,kurapika]){
+   const sprite=new Image();sprite.src='assets/'+role.character+'-sip.webp';await sprite.decode();
+   if(!sprite.naturalWidth||sprite.naturalWidth%4||sprite.naturalHeight%3)throw Error(role.name+'动作图尺寸错误');
+  }
   const decoder=new OfflineAudioContext(1,1,24000);
-  if(!audioFile.ok||(await decoder.decodeAudioData(await audioFile.arrayBuffer())).duration<1)throw Error('酷拉皮卡配音未正确打包');
+  for(const url of [miaomiao.sample.url,kurapika.sample.url,'assets/kurapika/goal-3.mp3']){
+   const audioFile=await fetch(url);
+   if(!audioFile.ok||(await decoder.decodeAudioData(await audioFile.arrayBuffer())).duration<1)throw Error('配音未正确打包 '+url);
+  }
   await window.water.setFloatingBallAmount(275);
   if(await window.water.floatingBallAmount()!==275)throw Error('悬浮球加水量未保存');
   const beforeBallAdd=await window.water.getState(),afterBallAdd=await invoke('add_floating_ball_water',{expectedAccount:null});
@@ -71,6 +75,7 @@ window.addEventListener('DOMContentLoaded',async()=>{
   await window.water.setAutomaticUpdates(originalUpdate);
   const original=(await window.water.getState()).settings;
   document.querySelector('nav [data-page="settings"]').click();
+  if(document.querySelectorAll('companion-picker [data-ball-character]').length!==3||document.querySelectorAll('.companion-listen').length!==2||document.querySelectorAll('[data-ball-voice]').length!==1)throw Error('偏好设置未正确加载悬浮球角色和试听');
   if(first.runtime.platform==='macos'&&(!document.querySelector('[name="autoStart"][aria-label="登录时启动"]')||!document.querySelector('[name="closeAction"]').textContent.includes('隐藏到菜单栏')))throw Error('Mac 偏好设置未正确加载');
   const updates=document.createElement('div');updates.innerHTML=distributionPage();
   const client=first.runtime.platform==='macos'?'macOS 客户端':'Windows 客户端';

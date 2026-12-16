@@ -55,8 +55,8 @@ body { position: relative; display: grid; place-items: end center; }
 }
 [data-character="kurapika"] #drink-summary strong { color: #225496; }
 [data-character="kurapika"] #drink-summary #drink-amount strong { color: #96353b; }
-[data-character="kurapika"] #drink-total { font-size: 13px; letter-spacing: 0; }
-[data-character="kurapika"] #drink-total strong { font-size: 15px; }
+#drink-total { font-size: 13px; letter-spacing: 0; }
+#drink-summary #drink-total strong { font-size: 15px; }
 [data-character="kurapika"] #drink-summary button { color: #667696; }
 [data-character="kurapika"] #drink-summary button:hover { color: #96353b; }
 [data-character="kurapika"] #drink-remaining { font-weight: 600; letter-spacing: 0; }

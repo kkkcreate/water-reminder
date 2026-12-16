@@ -46,9 +46,9 @@ async function checkRecordControls(page,touch){
 }
 (async()=>{
  const root=require('./client.cjs').client('desktop'),out=path.resolve(__dirname,'../../dist/ui-review');fs.mkdirSync(out,{recursive:true});
- const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://localhost').pathname;const file=path.join(root,name==='/'?'index.html':name);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));});
+ const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://localhost').pathname;const file=path.join(root,name==='/'?'index.html':name);if(!file.startsWith(root)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.webp')?'image/webp':file.endsWith('.mp3')?'audio/mpeg':'text/html');res.end(fs.readFileSync(file));});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
+ const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true,args:['--mute-audio']});
  try{
   const page=await browser.newPage({viewport:{width:1240,height:860}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const mockBridge=route=>route.fulfill({contentType:'text/javascript',body:`
@@ -56,9 +56,13 @@ async function checkRecordControls(page,touch){
    window.fixture=fixture;window.saved=[];window.ballEnabled=false;window.ballFail=false;window.ballAmount=200;const listeners=[];
    const snap=()=>structuredClone(fixture);
    window.water={desktop:true,floatingBallAmount:async()=>window.ballAmount,setFloatingBallAmount:async amount=>{if(window.ballFail)throw Error("模拟保存失败");window.ballAmount=amount;},floatingBallStatus:async()=>window.ballEnabled,setFloatingBall:async enabled=>{if(window.ballFail)throw Error("模拟保存失败");window.ballEnabled=enabled;},updateStatus:async()=>({currentVersion:"3.4.1",automatic:false}),onUpdateProgress:async()=>()=>{},setAutomaticUpdates:async enabled=>enabled,getState:async()=>snap(),subscribe:fn=>listeners.push(fn),saveSettings:async value=>{await new Promise(r=>setTimeout(r,70));fixture.settings=structuredClone(value);window.saved.push(value);return snap();},add:async n=>{fixture.records.push({id:crypto.randomUUID(),day:new Date().toLocaleDateString('sv-SE'),amount:n,at:new Date().toISOString()});return snap();},remove:async id=>{fixture.records=fixture.records.filter(r=>r.id!==id);return snap();},preview:async()=>{},export:async()=>true,import:async()=>false,cloud:async(action,value)=>{if(action==='migration_preview')return snap();if(action==='migrate_local'){fixture.localRecords=0;return {imported:2};}if(action==='avatar'){fixture.account.user.avatar=value.image;return snap();}if(action==='leaderboard')return {total:2,page:1,pageSize:50,items:[{rank:1,userId:1,nickname:'测试用户',amount:1500,avatar:fixture.account.user.avatar},{rank:2,userId:2,nickname:'另一位用户',amount:450}]};return snap();}};
-   window.companion={character:'miaomiao',voice:true};
+   window.companion={character:'miaomiao',voice:false};
+   window.roleSaves=window.plays=window.stops=0;
+   const start=AudioBufferSourceNode.prototype.start,stop=AudioBufferSourceNode.prototype.stop;
+   AudioBufferSourceNode.prototype.start=function(...args){window.plays++;return start.apply(this,args);};
+   AudioBufferSourceNode.prototype.stop=function(...args){window.stops++;return stop.apply(this,args);};
    window.water.floatingBallCompanion=async()=>structuredClone(window.companion);
-   window.water.setFloatingBallCompanion=async value=>{if(window.ballFail)throw Error('模拟设置保存失败');window.companion=value;};
+   window.water.setFloatingBallCompanion=async value=>{if(window.ballFail)throw Error('模拟设置保存失败');window.roleSaves++;window.companion=value;};
   `});
   await page.route('**/js/bridge.js',mockBridge);
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForSelector('[data-add="450"]');
@@ -74,19 +78,44 @@ async function checkRecordControls(page,touch){
   await touch.close();
   await page.locator('nav [data-page=settings]').click();assert.equal(await page.getByText('保存设置',{exact:true}).count(),0);
   const ballToggle=page.locator('[data-floating-ball]');
-  const role=page.getByLabel('悬浮球角色'),voice=page.getByLabel('酷拉皮卡日语配音');
-  assert.equal(await role.inputValue(),'miaomiao');assert.equal(await voice.isVisible(),false);
-  await role.selectOption('kurapika');await voice.waitFor({state:'visible'});
-  assert.equal(await voice.isChecked(),true);await voice.uncheck();
-  await page.waitForFunction(()=>!window.companion.voice);
-  await page.locator('nav [data-page=today]').click();await page.locator('nav [data-page=settings]').click();
-  await voice.waitFor({state:'visible'});
-  assert.equal(await role.inputValue(),'kurapika');assert.equal(await voice.isChecked(),false);
-  await page.evaluate(()=>window.ballFail=true);await role.selectOption('miaomiao');
-  await page.waitForFunction(()=>document.querySelector('[data-ball-character]').value==='kurapika');
-  assert.equal(await voice.isVisible(),true);await page.evaluate(()=>window.ballFail=false);
-  await role.selectOption('miaomiao');await voice.waitFor({state:'hidden'});
-  await role.selectOption('kurapika');await voice.waitFor({state:'visible'});assert.equal(await voice.isChecked(),false);
+  const cat=page.getByRole('radio',{name:'猫娘喵喵'}),hunter=page.getByRole('radio',{name:'酷拉皮卡'});
+  const random=page.getByRole('radio',{name:'每日随机'}),voice=page.getByLabel('角色日语配音');
+  const kittenPlay=page.getByRole('button',{name:'试听猫娘喵喵日语配音'}),hunterPlay=page.getByRole('button',{name:'试听酷拉皮卡日语配音'});
+  await page.waitForFunction(()=>document.querySelector('[data-ball-character]:checked'));
+  assert.equal(await cat.isChecked(),true);
+  assert.equal(await voice.count(),1);assert.equal(await voice.isChecked(),false);
+  assert.deepEqual(await page.locator('.companion-sample').allTextContents(),['水来啦。一起喝吧？','慢一点。我等你。']);
+  await page.locator('.companion-sprite').evaluateAll(async sprites=>{
+   if(sprites.length!==2)throw Error('缺少角色图');
+   for(const sprite of sprites){
+    const image=new Image();image.src=getComputedStyle(sprite).backgroundImage.slice(5,-2);await image.decode();
+    if(!image.src.endsWith(sprite.closest('.companion-card').dataset.role+'-sip.webp'))throw Error('角色立绘不匹配');
+   }
+  });
+  await page.locator('companion-picker').screenshot({path:path.join(out,'companion-picker.png')});
+  await hunterPlay.click();await page.waitForFunction(()=>window.plays===1);
+  assert.equal(await hunterPlay.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-role=kurapika] .companion-sprite').evaluate(el=>el.getAnimations().length),1);
+  await kittenPlay.click();await page.waitForFunction(()=>window.plays===2);
+  assert.equal(await hunterPlay.getAttribute('aria-pressed'),'false');
+  await kittenPlay.click();
+  assert.deepEqual(await page.evaluate(()=>[roleSaves,plays,stops,companion,fixture.records.length]),[0,2,2,{character:'miaomiao',voice:false},0]);
+  await hunter.check();assert.equal(await voice.isChecked(),false);
+  await voice.check();await random.check();
+  assert.deepEqual(await page.evaluate(()=>window.companion),{character:'random',voice:true});
+  await kittenPlay.click();await page.waitForFunction(()=>window.plays===3);
+  await page.locator('nav [data-page=today]').click();
+  assert.equal(await page.evaluate(()=>window.stops),3);
+  await page.locator('nav [data-page=settings]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-ball-character]:checked')?.value==='random');
+  assert.equal(await voice.isChecked(),true);
+  await page.evaluate(()=>window.ballFail=true);await cat.click();
+  await page.waitForFunction(()=>document.querySelector('[data-ball-character]:checked').value==='random');
+  await voice.click();assert.equal(await voice.isChecked(),true);
+  await page.evaluate(()=>window.ballFail=false);
+  await cat.check();assert.equal(await voice.isChecked(),true);
+  await voice.uncheck();await hunter.check();assert.equal(await voice.isChecked(),false);
+  await random.check();assert.equal(await voice.isChecked(),false);
   await ballToggle.check();await page.waitForFunction(()=>window.ballEnabled);
   await page.locator('nav [data-page=today]').click();await page.locator('nav [data-page=settings]').click();
   await page.waitForFunction(()=>document.querySelector('[data-floating-ball]').checked);

@@ -72,10 +72,10 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
     await page.waitForFunction(()=>fixture.records.length===1);
     assert.equal(await page.locator('#drink-amount').textContent(),'这杯 200 ml');
     assert.equal(await page.evaluate(()=>window.plays),5);
-    await page.evaluate(()=>setRole('miaomiao'));
+    await page.evaluate(()=>setRole('miaomiao',false));
     assert.ok(await bubble.isHidden());
     await page.locator('#miaomiao').dblclick();
-    assert.match(await page.locator('#drink-remaining').textContent(),/喵/);
+    assert.match(await page.locator('#drink-remaining').textContent(),/刚才那杯|一杯一杯/);
     await page.evaluate(()=>{setRole('kurapika');window.fail=true;});
     await ball.dblclick();
     assert.ok(await bubble.isHidden());
@@ -99,8 +99,26 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
     assert.ok(await bubble.isHidden());
     assert.equal(await page.evaluate(()=>window.stops),7);
 
-    // 九个场景均须能由真实状态触发，四句轮换不能因刷新状态而重复或跳号。
-    const checkLines = async late => page.evaluate(late => {
+    await page.evaluate(()=>setRole('miaomiao'));
+    const cat = page.getByRole('button',{name:/喵喵/});
+    await cat.dblclick();
+    await waitForSound(8);
+    assert.match(clips.at(-1),/^start-[12]\.mp3$/);
+    for (const [i,line] of ['喵？你在叫我吗？','耳朵好痒呀，嘻嘻。'].entries()) {
+      await cat.dblclick();
+      await waitForSound(i+9);
+      await page.evaluate(()=>{publish();publish();});
+      assert.equal(await page.locator('#drink-remaining').textContent(),line);
+      assert.equal(clips.at(-1),'again-'+(i+1)+'.mp3');
+    }
+    assert.equal(await page.evaluate(()=>fixture.records.length),0);
+    await page.evaluate(()=>setRole('miaomiao',false));
+    assert.equal(await page.evaluate(()=>window.stops),10);
+
+    // 两位角色的台词和音频编号要一一对应，所有中文气泡都不得溢出。
+    const checkLines = async (name,count,late) => page.evaluate(({name,count,late}) => {
+      const role = name === 'miaomiao' ? miaomiao : kurapika;
+      setRole(name,false);
       const recent = {id:'now',at:new Date().toISOString()};
       const old = {id:'old',at:new Date(Date.now()-92*60000).toISOString()};
       const situations = late ? {late:[100,null,recent]} : {
@@ -109,11 +127,11 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
       };
       const result = {};
       for (const [scene,[amount,current,last]] of Object.entries(situations)) {
-        kurapika.reset();
+        role.reset();
         result[scene] = [];
-        for (let i=0;i<4;i++) {
+        for (let i=0;i<count;i++) {
           const now = Date.now()+i*(late?1500:12000);
-          const item = kurapika.select({today:scene==='drink'?[old,recent]:last?[last]:[],amount,goal:2000},current,last,now);
+          const item = role.select({today:scene==='drink'?[old,recent]:last?[last]:[],amount,goal:2000},current,last,now);
           const p = document.getElementById('drink-remaining');
           p.textContent = item.text;
           document.getElementById('drink-summary').hidden = false;
@@ -122,25 +140,51 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
         }
       }
       return result;
-    },late);
-    const scenes = await checkLines(false);
-    await page.clock.setFixedTime(new Date(2026, 4, 15, 23, 0));
-    Object.assign(scenes, await checkLines(true));
-    for (const [key,files] of Object.entries(scenes)) {
-      assert.deepEqual(files.sort(),[1,2,3,4].map(i=>'assets/kurapika/'+key+'-'+i+'.mp3'));
+    },{name,count,late});
+    const allFiles = [];
+    for (const [name,count] of [['kurapika',4],['miaomiao',2]]) {
+      await page.clock.setFixedTime(new Date(2026,4,15,12,0));
+      const scenes = await checkLines(name,count,false);
+      await page.clock.setFixedTime(new Date(2026,4,15,23,0));
+      Object.assign(scenes, await checkLines(name,count,true));
+      for (const [key,files] of Object.entries(scenes)) {
+        assert.deepEqual(files.sort(),Array.from({length:count},(_,i)=>'assets/'+name+'/'+key+'-'+(i+1)+'.mp3'));
+      }
+      const files = fs.readdirSync(path.join(root,'assets',name)).filter(file=>file.endsWith('.mp3'));
+      assert.equal(files.length,9*count);
+      allFiles.push(...files.map(file=>'assets/'+name+'/'+file));
     }
-    const files = fs.readdirSync(path.join(root,'assets/kurapika')).filter(file=>file.endsWith('.mp3'));
-    assert.equal(files.length,36);
     await page.evaluate(async files => {
       const audio = new AudioContext();
       for (const file of files) {
-        const response = await fetch('assets/kurapika/'+file);
+        const response = await fetch(file);
         const clip = await audio.decodeAudioData(await response.arrayBuffer());
         if (clip.duration < 1 || clip.duration > 8 || !clip.getChannelData(0).some(n=>Math.abs(n)>.1)) throw Error('语音异常 '+file);
       }
       await audio.close();
-    },files);
+    },allFiles);
+
+    // 当天反复切换、切换账户和重新启动不能让随机角色变化。跨本地午夜再抽一次。
+    await page.evaluate(()=>{Math.random=()=>.99;setRole('random',false);});
+    assert.ok(await character.isVisible());
+    await page.evaluate(()=>{
+      Math.random=()=>.01;
+      setRole('miaomiao',false);setRole('random',false);
+      fixture.account=null;publish();
+    });
+    assert.ok(await character.isVisible());
+    await page.reload();
+    await page.evaluate(()=>{Math.random=()=>.01;setRole('random',false);});
+    assert.ok(await character.isVisible());
+    await page.clock.setFixedTime(new Date(2026,4,16,0,1));
+    await page.evaluate(()=>publish());
+    assert.ok(await cat.isVisible());
+    await page.evaluate(()=>{Math.random=()=>.99;setRole('random',true);publish();});
+    await cat.dblclick();
+    await waitForSound(1);
+    assert.equal(clips.at(-1),'late-1.mp3');
+    assert.equal(await page.locator('#drink-remaining').textContent(),'还没睡呀？我陪你。');
     assert.deepEqual(errors,[]);
-    console.log('酷拉皮卡验证通过，覆盖角色切换、端杯、连续双击、静音、跨账户停止、九组气泡及 36 段离线配音解码。');
+    console.log('两位角色验证通过，覆盖每日随机、跨天及重启、端杯、连续双击、共用静音、跨账户停止和 54 段配音解码。');
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

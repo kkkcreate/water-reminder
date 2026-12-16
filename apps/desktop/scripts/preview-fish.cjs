@@ -46,7 +46,7 @@ console.log(output);
 const ballMarkup=fs.readFileSync(path.join(__dirname,'../src/floating-ball.html'),'utf8').match(/<body>([\s\S]*?)<script/)[1];
 const sip=fs.readFileSync(path.join(__dirname,'../src/assets/miaomiao-sip.webp')).toString('base64');
 const ballStyle=fs.readFileSync(path.join(__dirname,'../src/styles/floating-ball.css'),'utf8').replace('../assets/miaomiao-sip.webp','data:image/webp;base64,'+sip);
-const ballScript=fs.readFileSync(path.join(__dirname,'../src/js/floating-ball.js'),'utf8');
+const ballScript=['companion.js','dialogue.js','floating-ball.js'].map(file=>fs.readFileSync(path.join(__dirname,'../src/js',file),'utf8')).join('\n');
 const rainPreview=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>轻饮 · 下雨加水预览</title>
 <style>${ballStyle}
 html,body{width:100%;height:auto;min-height:100%;overflow:auto;background:#edf3ee;color:#304b38}body{display:block;max-width:720px;margin:40px auto;padding:0 24px}h1{font-size:26px}p{line-height:1.7}input,button{font:inherit;padding:8px 12px;border:1px solid #a8c3b0;border-radius:8px;color:inherit;background:white}input{width:110px}button{cursor:pointer}#stage{position:relative;width:226px;height:396px;display:grid;place-items:end center;margin:28px auto 420px;transform:scale(2);transform-origin:top center}#demo-status{font-size:14px}.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}</style>
