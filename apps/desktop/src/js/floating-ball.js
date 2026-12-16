@@ -7,10 +7,11 @@
   const rain = document.getElementById('rain-canvas');
   const context = rain.getContext('2d');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const cat = document.getElementById('miaomiao');
+  const character = document.getElementById('miaomiao');
   const dialog = document.getElementById('drink-summary');
   const closeButton = dialog.querySelector('button');
   const stage = ball.parentElement;
+  let isKurapika = false, voiceEnabled = false, dialogue;
   // 对应第六版预览 8.71–10.96 秒的端杯段。每项为原画序号和停留毫秒数。
   const sipSequence = [
     [0,120], [1,80], [2,70], [3,70], [4,70], [5,70], [6,80], [7,110], [8,100], [9,100], [10,130],
@@ -21,7 +22,7 @@
 
   // 原画为四列三行，整帧切换。低帧率时延长播放，不跨过中间姿势。
   function showSipFrame(index) {
-    cat.style.backgroundPosition = `${index % 4 / 3 * 100}% ${Math.floor(index / 4) * 50}%`;
+    character.style.backgroundPosition = `${index % 4 / 3 * 100}% ${Math.floor(index / 4) * 50}%`;
   }
   function advanceSip(now) {
     const duration = sipSequence[sipStep][1];
@@ -69,8 +70,29 @@
   let dismissTimer, dialogRecord;
   function hideSummary() {
     clearTimeout(dismissTimer);
+    kurapika.stop();
+    dialogue = undefined;
     dialog.hidden = true;
     dialogRecord = undefined;
+  }
+  function applyCompanion(value) {
+    const next = value?.character === 'kurapika';
+    if (isKurapika !== next) {
+      hideSummary();
+      kurapika.reset();
+      isKurapika = next;
+      stage.dataset.character = next ? 'kurapika' : 'miaomiao';
+      character.setAttribute('aria-label', (next ? '酷拉皮卡' : '喵喵') + '，双击查看今日饮水，按住拖动');
+    }
+    voiceEnabled = next && value.voice !== false;
+    if (!voiceEnabled) kurapika.stop();
+  }
+  function volume(amount) {
+    const value = document.createElement('strong');
+    const unit = document.createElement('small');
+    unit.textContent = 'ml';
+    value.append(`${amount} `, unit);
+    return value;
   }
   function updateLine(id, prefix, amount, suffix = '') {
     const line = document.getElementById(id);
@@ -80,17 +102,27 @@
       return;
     }
     if (line.textContent === `${prefix}${amount} ml${suffix}`) return;
-    const value = document.createElement('strong');
-    const unit = document.createElement('small');
-    unit.textContent = 'ml';
-    value.append(`${amount} `, unit);
-    line.replaceChildren(prefix, value, suffix);
+    line.replaceChildren(prefix, volume(amount), suffix);
   }
   function renderSummary({today, amount, goal}) {
     // 取实际记录，水位动画中的百分比和云端同步前后的差值都不能代表本次饮水量。
     const current = dialogRecord && today.find(item => item.id === dialogRecord.id);
     const last = current ?? today.reduce((latest, item) =>
       Date.parse(latest?.at) > Date.parse(item.at) ? latest : item, null);
+    if (isKurapika) {
+      // 状态每秒刷新，只有主动打开气泡才选择下一句。
+      dialogue ??= kurapika.select({today, amount, goal}, current, last);
+      updateLine('drink-amount', current ? '这杯 ' : last ? '上次 ' : '今天还没记录', last?.amount);
+      const total = document.getElementById('drink-total');
+      const rest = goal - amount;
+      if (total.dataset.progress !== `${amount}/${goal}`) {
+        total.dataset.progress = `${amount}/${goal}`;
+        total.replaceChildren('今日 ', volume(amount), ...(rest > 0 ? ['　还差 ', volume(rest)] : ['　已达标']));
+      }
+      updateLine('drink-remaining', dialogue.text);
+      return;
+    }
+    delete document.getElementById('drink-total').dataset.progress;
     if (current) updateLine('drink-amount', '咕嘟～这次喝了 ', current.amount);
     else if (last) updateLine('drink-amount', '上次喝了 ', last.amount, ' 哦～');
     else updateLine('drink-amount', '今天的第一杯在等你哦～');
@@ -107,14 +139,21 @@
     renderSummary(value);
     dialog.hidden = false;
     dismissTimer = setTimeout(hideSummary, 5000);
+    if (voiceEnabled) {
+      if (!record) kurapika.activate();
+      kurapika.speak(dialogue, duration => {
+        clearTimeout(dismissTimer);
+        dismissTimer = setTimeout(hideSummary, Math.max(5000, duration * 1000 + 400));
+      });
+    }
   }
   closeButton.addEventListener('click', hideSummary);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hideSummary(); });
-  cat.addEventListener('dblclick', event => {
+  character.addEventListener('dblclick', event => {
     if (event.button === 0) { event.preventDefault(); showSummary(); }
   });
-  cat.addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showSummary(); }
+  character.addEventListener('keydown', event => {
+    if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); showSummary(); }
   });
   function level(amount, goal) {
     const ratio = goal > 0 ? Math.max(0, amount / goal) : 0;
@@ -161,6 +200,7 @@
       const fromLevel = new DOMMatrixReadOnly(getComputedStyle(water).transform).m42 / 124 * 100;
       const ratio = displayedGoal > 0 ? displayedAmount / displayedGoal : 0;
       introPending = false; saveSerial++; saving = false; stopEffects(); resetSip(); hideSummary();
+      kurapika.reset();
       // 不同账户的目标可能不同，保留画面中的比例，再过渡到新账户的后台快照。
       displayedAmount = ratio * value.goal; displayedGoal = value.goal;
       if (motion.matches || document.hidden) { paint(value.amount, value.goal); return; }
@@ -298,6 +338,7 @@
   async function addDrink() {
     if (!state || saving || sipStep >= 0 || dragging || animation && animation.mode !== 'drain' && performance.now() >= introUntil || performance.now() < dragUntil) return;
     hideSummary();
+    if (voiceEnabled) kurapika.activate();
     const origin = summary(state).key;
     const request = ++saveSerial;
     const alreadyFull = displayedAmount >= displayedGoal;
@@ -380,6 +421,16 @@
     const initial = await api.core.invoke('get_state');
     if (!received) receive(initial);
   }
+  async function loadCompanion() {
+    let changed = false;
+    await api.event.listen('floating-ball-companion', event => {
+      changed = true;
+      applyCompanion(event.payload);
+    });
+    const initial = await api.core.invoke('floating_ball_companion');
+    if (!changed) applyCompanion(initial);
+  }
+  loadCompanion().catch(error => console.warn('读取悬浮球角色失败', error));
   initialize().catch(() => { percentage.textContent = '—'; caption.textContent = '等待同步'; });
   setInterval(() => { if (state) receive(state); }, 1000);
 })();

@@ -24,6 +24,7 @@
     "test:smoke": "node apps/desktop/scripts/smoke.mjs",
     "test:fish": "node tests/browser/test-fish-motion.cjs",
     "test:floating-ball": "node tests/browser/test-floating-ball.cjs",
+    "test:kurapika": "node tests/browser/test-kurapika.cjs",
     "test:ui": "node tests/browser/test-ui.cjs",
     "test:admin": "node tests/browser/test-admin.cjs",
     "test:web": "node tests/browser/test-web-storage.cjs",

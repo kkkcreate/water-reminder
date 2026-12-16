@@ -5,6 +5,7 @@ window.water = {
  localRecords:operation=>invoke('local_records',{operation}),
  floatingBallStatus:()=>invoke('floating_ball_status'),setFloatingBall:enabled=>invoke('set_floating_ball',{enabled}),
  floatingBallAmount:()=>invoke('floating_ball_amount'),setFloatingBallAmount:amount=>invoke('set_floating_ball_amount',{amount}),
+ floatingBallCompanion:()=>invoke('floating_ball_companion'),setFloatingBallCompanion:value=>invoke('set_floating_ball_companion',{value}),
  watchRelease:version=>invoke('watch_release',{version}),
  updateStatus:()=>invoke('update_status'),acknowledgeUpdate:()=>invoke('acknowledge_update'),checkUpdate:()=>invoke('check_update'),downloadUpdate:()=>invoke('download_update'),installUpdate:()=>invoke('install_update'),
  setAutomaticUpdates:enabled=>invoke('set_automatic_updates',{enabled}),
@@ -46,6 +47,17 @@ window.addEventListener('DOMContentLoaded',async()=>{
   const originalBall=await window.water.floatingBallStatus();
   for(const enabled of [true,false,originalBall]){await window.water.setFloatingBall(enabled);if(await window.water.floatingBallStatus()!==enabled)throw Error('悬浮球开关未保存');}
   const originalBallAmount=await window.water.floatingBallAmount();
+  const companion=await window.water.floatingBallCompanion();
+  await window.water.setFloatingBallCompanion({character:'kurapika',voice:false});
+  const changed=await window.water.floatingBallCompanion();
+  await window.water.setFloatingBallCompanion(companion);
+  if(changed.character!=='kurapika'||changed.voice)throw Error('悬浮球角色或配音设置未保存');
+  // 在打包后的原生网页中检查资源路径和音频解码，全程不向系统扬声器输出。
+  const sprite=new Image();sprite.src='assets/kurapika-sip.webp';await sprite.decode();
+  if(sprite.naturalWidth*3!==sprite.naturalHeight*2)throw Error('酷拉皮卡动作图尺寸错误');
+  const audioFile=await fetch('assets/kurapika/again-1.mp3');
+  const decoder=new OfflineAudioContext(1,1,24000);
+  if(!audioFile.ok||(await decoder.decodeAudioData(await audioFile.arrayBuffer())).duration<1)throw Error('酷拉皮卡配音未正确打包');
   await window.water.setFloatingBallAmount(275);
   if(await window.water.floatingBallAmount()!==275)throw Error('悬浮球加水量未保存');
   const beforeBallAdd=await window.water.getState(),afterBallAdd=await invoke('add_floating_ball_water',{expectedAccount:null});

@@ -491,6 +491,8 @@ fn main() {
             floating_ball::set_floating_ball,
             floating_ball::floating_ball_amount,
             floating_ball::set_floating_ball_amount,
+            floating_ball::floating_ball_companion,
+            floating_ball::set_floating_ball_companion,
             #[cfg(target_os = "macos")]
             ball_bounds::move_floating_ball,
             add_floating_ball_water,

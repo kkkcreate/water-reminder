@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf, sync::Mutex};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-// 猫娘和水球固定在底部，顶部留出气泡和猫耳，显示详情时不移动窗口。
+// 角色和水球固定在底部，顶部留出气泡和装饰，显示详情时不移动窗口。
 pub const WIDTH: u32 = 226;
 pub const HEIGHT: u32 = 396;
 
@@ -10,6 +10,42 @@ pub struct FloatingBall {
     enabled: Mutex<bool>,
     amount_file: PathBuf,
     amount: Mutex<u32>,
+    companion_file: PathBuf,
+    companion: Mutex<Companion>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Character {
+    Miaomiao,
+    Kurapika,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct Companion {
+    character: Character,
+    voice: bool,
+}
+
+fn read_companion(file: &std::path::Path) -> Companion {
+    fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Companion {
+            character: Character::Miaomiao,
+            voice: true,
+        })
+}
+
+fn save_companion(
+    file: &std::path::Path,
+    current: &mut Companion,
+    next: Companion,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
+    fs::write(file, bytes).map_err(|e| format!("悬浮球角色设置保存失败：{e}"))?;
+    *current = next;
+    Ok(())
 }
 
 fn read_enabled(file: &std::path::Path) -> bool {
@@ -40,6 +76,16 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
     let enabled = read_enabled(&file);
     let amount_file = file.with_file_name("floating-ball-amount.txt");
     let amount = read_amount(&amount_file);
+    let companion_file = file.with_file_name("floating-ball-companion.json");
+    let companion = read_companion(&companion_file);
+    app.manage(FloatingBall {
+        file,
+        enabled: Mutex::new(enabled),
+        amount_file,
+        amount: Mutex::new(amount),
+        companion_file,
+        companion: Mutex::new(companion),
+    });
     let window = WebviewWindowBuilder::new(
         app,
         "floating-ball",
@@ -75,15 +121,26 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
             ))
             .map_err(|e| e.to_string())?;
     }
-    app.manage(FloatingBall {
-        file,
-        enabled: Mutex::new(enabled),
-        amount_file,
-        amount: Mutex::new(amount),
-    });
     if enabled {
         window.show().map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn floating_ball_companion(state: tauri::State<FloatingBall>) -> Companion {
+    *state.companion.lock().unwrap()
+}
+
+#[tauri::command]
+pub fn set_floating_ball_companion(
+    app: tauri::AppHandle,
+    state: tauri::State<FloatingBall>,
+    value: Companion,
+) -> Result<(), String> {
+    let mut current = state.companion.lock().unwrap();
+    save_companion(&state.companion_file, &mut current, value)?;
+    let _ = app.emit("floating-ball-companion", value);
     Ok(())
 }
 
@@ -138,6 +195,29 @@ pub fn set_floating_ball(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn companion_is_local_and_preserves_voice_choice() {
+        let dir = std::env::temp_dir().join(format!("qingyin-companion-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("companion.json");
+        let initial = read_companion(&path);
+        assert_eq!(initial.character, Character::Miaomiao);
+        assert!(initial.voice);
+        let mut current = initial;
+        let custom = Companion {
+            character: Character::Kurapika,
+            voice: false,
+        };
+        save_companion(&path, &mut current, custom).unwrap();
+        assert_eq!(read_companion(&path), custom);
+        assert!(save_companion(&dir, &mut current, initial).is_err());
+        assert_eq!(current, custom);
+        fs::write(&path, r#"{"character":"other","voice":true}"#).unwrap();
+        assert_eq!(read_companion(&path), initial);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn visibility_defaults_on_and_preserves_explicit_choice() {

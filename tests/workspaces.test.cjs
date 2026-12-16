@@ -36,7 +36,8 @@ test('共用资源一致，平台专属文件互不打包', () => {
   }
   for (const [own, other, files] of [
     [web, desktop, ['notification-sw.js', 'js/web-bridge.js', 'js/web-notifications.js', 'js/web-download.js', 'styles/web-download.css']],
-    [desktop, web, ['js/bridge.js', 'reminder.html', 'floating-ball.html', 'js/fish.js', 'assets/miaomiao-sip.webp']]
+    [desktop, web, ['js/bridge.js', 'reminder.html', 'floating-ball.html', 'js/fish.js', 'assets/miaomiao-sip.webp',
+      'js/kurapika.js', 'assets/kurapika-sip.webp', 'assets/kurapika']]
   ]) {
     for (const file of files) {
       assert.ok(fs.existsSync(path.join(own, file)), file);
