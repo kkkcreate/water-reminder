@@ -1,6 +1,7 @@
 use crate::{domain::Data, platform, publish, session_store, snapshot, Shared, State};
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::Manager;
 
@@ -273,6 +274,21 @@ fn adopt_session(
     Ok(snapshot(s))
 }
 
+#[derive(Default)]
+pub struct RankingSession(Mutex<Option<Arc<Session>>>);
+
+impl RankingSession {
+    fn get(&self, base: &str) -> Result<Arc<Session>, String> {
+        let mut cached = self.0.lock().unwrap();
+        if let Some(session) = cached.as_ref().filter(|s| s.base == base) {
+            return Ok(Arc::clone(session));
+        }
+        let session = Arc::new(Session::new(base)?);
+        *cached = Some(Arc::clone(&session));
+        Ok(session)
+    }
+}
+
 pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Value, String> {
     let shared = app.state::<Shared>();
     let mut s = shared.lock().unwrap();
@@ -466,19 +482,21 @@ pub fn action(app: &tauri::AppHandle, action: &str, value: Value) -> Result<Valu
             snapshot(&s)
         }
         "leaderboard" => {
-            let base =
-                crate::config::server_url(&s.store.file.with_file_name("client-config.json"))?;
-            let session = Session::new(&base)?;
+            // 排行榜只读，复用匿名连接，等待网络时不占用记账锁，也无需广播全量状态。
+            let config = s.store.file.with_file_name("client-config.json");
+            drop(s);
             let period = value["period"].as_str().unwrap_or("day");
             if !["day", "week", "month", "year"].contains(&period) {
                 return Err("周期无效".into());
             }
             let page = value["page"].as_u64().unwrap_or(1);
-            session.request(
+            let base = crate::config::server_url(&config)?;
+            let session = app.state::<RankingSession>().get(&base)?;
+            return session.request(
                 "GET",
                 &format!("/api/leaderboard?period={period}&page={page}"),
                 None,
-            )?
+            );
         }
         "avatar" => {
             let session = s.session.as_mut().ok_or("请先登录")?;
@@ -617,6 +635,17 @@ mod tests {
             bodies
         });
         (base, thread)
+    }
+
+    #[test]
+    fn rankings_reuse_only_the_same_servers_anonymous_session() {
+        let cache = RankingSession::default();
+        let first = cache.get("http://127.0.0.1:8080").unwrap();
+        assert!(first.token.is_empty());
+        assert!(Arc::ptr_eq(&first, &cache.get(&first.base).unwrap()));
+        let other = cache.get("http://127.0.0.1:8081").unwrap();
+        assert!(!Arc::ptr_eq(&first, &other));
+        assert_eq!(other.base, "http://127.0.0.1:8081");
     }
 
     #[test]

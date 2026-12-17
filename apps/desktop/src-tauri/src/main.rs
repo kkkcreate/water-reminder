@@ -476,6 +476,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .manage(cloud::GithubPending::default())
+        .manage(cloud::RankingSession::default())
         .manage(Mutex::new(State {
             store,
             clock,

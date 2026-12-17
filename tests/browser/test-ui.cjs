@@ -3,6 +3,53 @@ const fs=require('node:fs');
 const http=require('node:http');
 const path=require('node:path');
 const assert=require('node:assert/strict');
+async function checkRankingLoading(page,out){
+ const result=page.locator('#ranking-result'),refresh=page.locator('#ranking-refresh');
+ const skeleton=result.locator('table[aria-hidden=true]');
+ await page.evaluate(()=>{
+  const cloud=window.water.cloud;
+  window.pendingRanks=[];
+  window.water.cloud=(action,value)=>action!=='leaderboard'?cloud(action,value):new Promise((resolve,reject)=>{
+   pendingRanks.push({finish:()=>resolve({page:value.page,pageSize:1,total:2,items:[{rank:value.page,nickname:value.period,amount:500}]}),fail:()=>reject(Error('网络超时'))});
+  });
+ });
+ await page.locator('[data-ranking=week]').click();
+ await skeleton.waitFor();
+ assert.equal(await result.getAttribute('aria-busy'),'true');
+ assert.ok(await refresh.isDisabled());
+ await page.screenshot({path:path.join(out,'ranking-loading.png'),style:'#toast{visibility:hidden}'});
+ const viewport=page.viewportSize();
+ await page.setViewportSize({width:320,height:720});
+ assert.ok(await skeleton.evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth),'窄屏骨架不应横向溢出');
+ await page.setViewportSize(viewport);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ assert.equal(await skeleton.locator('tbody').evaluate(el=>getComputedStyle(el).animationName),'none');
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.locator('[data-ranking=month]').click();
+ await page.evaluate(()=>pendingRanks[0].finish());
+ await skeleton.waitFor();
+ assert.equal(await result.getAttribute('aria-busy'),'true','迟到的响应不能结束新榜单的加载');
+ await page.evaluate(()=>pendingRanks[1].finish());
+ await result.getByText('month').waitFor();
+ await refresh.click();
+ await page.getByText('刷新中…',{exact:true}).waitFor();
+ assert.ok(await result.getByText('month').isVisible());
+ assert.ok(await page.locator('#ranking-next').isDisabled());
+ await page.evaluate(()=>pendingRanks[2].fail());
+ await page.locator('#toast').filter({hasText:'已保留原榜单'}).waitFor();
+ await page.locator('#ranking-next').click();
+ await skeleton.waitFor();
+ await page.evaluate(()=>pendingRanks[3].fail());
+ await page.locator('#ranking-retry').click();
+ await page.evaluate(()=>pendingRanks[4].finish());
+ await result.getByText('2 / 2').waitFor();
+ assert.equal(await result.getAttribute('aria-busy'),'false');
+ assert.ok(await refresh.isEnabled());
+ await refresh.click();
+ await page.locator('nav [data-page=today]').click();
+ await page.evaluate(()=>pendingRanks[5].fail());
+ assert.equal(await result.count(),0);
+}
 async function checkRecordControls(page,touch){
  await page.locator('[data-add="450"]').click();
  await page.locator('[data-add="500"]').click();
@@ -148,6 +195,7 @@ async function checkRecordControls(page,touch){
   await page.screenshot({path:path.join(out,'account.png'),fullPage:true});
   await page.locator('nav [data-page=leaderboard]').click();await page.waitForSelector('.ranking-table');assert.match(await page.locator('.ranking-table').textContent(),/1.5 L/);assert.match(await page.locator('.ranking-table').textContent(),/450 ml/);assert.equal(await page.locator('.ranking-table img.avatar').count(),1);
   await page.screenshot({path:path.join(out,'ranking.png'),fullPage:true});
+  await checkRankingLoading(page,out);
   for(const name of ['calendar','stats']){await page.locator('nav [data-page='+name+']').click();assert.ok(await page.locator('#content').textContent());}
   for(const width of [1240,390,320]){
    await page.setViewportSize({width,height:844});
