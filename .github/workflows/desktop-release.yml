@@ -54,7 +54,7 @@ jobs:
   build:
     needs: prepare
     if: inputs.mode != 'verify-key'
-    runs-on: ${{ inputs.platform == 'macos' && 'macos-26' || 'windows-latest' }}
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-15' || 'windows-latest' }}
     timeout-minutes: 60
     env:
       PLAYWRIGHT_CHANNEL: chrome
