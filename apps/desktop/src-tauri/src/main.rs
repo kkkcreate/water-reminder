@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ball_bounds;
+mod ball_summary;
 mod cloud;
 mod config;
 mod domain;
@@ -373,8 +374,14 @@ fn smoke_result(app: tauri::AppHandle, ok: bool, message: String) {
         .ok_or_else(|| "悬浮球窗口未创建".to_string())
         .and_then(|window| ball_bounds::smoke_check(&window))
         .err();
-    let ok = ok && bounds_error.is_none();
-    let message = bounds_error.unwrap_or(message);
+    // 等待气泡网页的显示回执时，主线程需要继续处理窗口移动和网页命令。
+    std::thread::spawn(move || {
+        let error = bounds_error.or_else(|| ball_summary::smoke_check(&app).err());
+        finish_smoke(app, ok && error.is_none(), error.unwrap_or(message));
+    });
+}
+
+fn finish_smoke(app: tauri::AppHandle, ok: bool, message: String) {
     let expected_visible = std::env::args().any(|arg| arg == "--expect-update-visible");
     let visible = app
         .get_webview_window("main")
@@ -490,7 +497,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             floating_ball::floating_ball_status,
             floating_ball::set_floating_ball,
-            floating_ball::layout_floating_ball,
+            floating_ball::resize_floating_character,
+            ball_summary::set_ball_summary,
+            ball_summary::ball_summary_snapshot,
+            ball_summary::present_ball_summary,
+            ball_summary::dismiss_ball_summary,
+            #[cfg(target_os = "windows")]
+            ball_bounds::floating_ball_dragging,
             floating_ball::floating_ball_amount,
             floating_ball::set_floating_ball_amount,
             floating_ball::floating_ball_companion,
@@ -623,7 +636,15 @@ fn main() {
             Ok(())
         })
         .on_window_event(|win, e| {
-            if win.label() == "floating-ball" {
+            if win.label() == "floating-ball"
+                && matches!(
+                    e,
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. }
+                )
+            {
+                let _ = ball_summary::follow(win.app_handle(), None);
+            }
+            if matches!(win.label(), "floating-ball" | "ball-summary") {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                     // 保留悬浮窗口，通过偏好设置控制显示，避免关闭后无法再次开启。
                     api.prevent_close();

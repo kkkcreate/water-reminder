@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>轻饮 · 今日饮水详情</title><link rel="stylesheet" href="styles/floating-ball.css"></head>
+<body>
+<div id="drink-summary" role="dialog" aria-label="今日饮水详情" aria-live="polite" hidden>
+  <button type="button" aria-label="关闭饮水详情">×</button>
+  <svg class="crest" viewBox="0 0 74 24" aria-hidden="true">
+    <path d="M0 12 12 9H26L37 3 48 9H62L74 12 62 15H48L37 21 26 15H12Z" fill="#203e73" stroke="#ddbe70" stroke-width="1.4"/>
+    <path d="M10 12H25M49 12H64" stroke="#f9e3a4" stroke-width="1.2"/>
+    <path d="M37 1 46 12 37 23 28 12Z" fill="#962642" stroke="#f3d68a" stroke-width="1.5"/>
+    <path d="M37 3 37 12 30 12Z" fill="#ffc9aa"/><path d="M37 3 44 12 37 18Z" fill="#e54b4f"/>
+  </svg>
+  <svg class="kitty" viewBox="0 0 90 36" aria-hidden="true">
+    <path fill="#fffcf6" d="M20 18H70V25H20Z"/><path d="M19 21 Q18 -3 25 3 L36 10 Q45 8 54 10 L65 3 Q72 -3 71 21" fill="#fffcf6" stroke="#e5ac99" stroke-width="2" stroke-linecap="round"/>
+    <path d="M23 16 L23.5 7 Q24 6 31 12Z M67 16 L66.5 7 Q66 6 59 12Z" fill="#ffc8be"/>
+    <g fill="#f9bfaf"><ellipse cx="30" cy="24" rx="4" ry="2.2"/><ellipse cx="60" cy="24" rx="4" ry="2.2"/></g>
+    <path d="M32 20 q2 -4 5 0 M53 20 q2 -4 5 0 M40 22 q2 5 5 0 q3 5 5 0" fill="none" stroke="#915e49" stroke-width="1.7" stroke-linecap="round"/>
+    <path fill="#ef9b95" d="M7 13 C-3 6 4 2 7 6 C10 2 17 6 7 13Z"/><path fill="#f1b665" d="M81 5 Q82 12 87 12 Q82 13 81 19 Q80 13 75 12 Q80 12 81 5Z"/>
+    <g stroke="#e5ac99" stroke-width="1.5" fill="#fffcf6" stroke-linecap="round"><path d="M7 22 C6 14 20 14 19 22 C19 29 7 29 7 22 Z M71 22 C70 14 84 14 83 22 C83 29 71 29 71 22 Z"/><path d="M11 26v-3m4 3v-3m60 3v-3m4 3v-3"/></g></svg>
+  <p id="drink-amount"></p>
+  <p id="drink-total"></p>
+  <p id="drink-remaining"></p>
+</div>
+<script src="js/ball-summary.js"></script>
+</body></html>

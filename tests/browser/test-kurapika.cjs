@@ -10,13 +10,9 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
   fs.mkdirSync(output, {recursive:true});
   const browser = await chromium.launch({channel:require('./browser-channel.cjs'),headless:true,args:['--mute-audio']});
   try {
-    const compactSize = name => ({width:182,height:name==='kurapika'?268:248});
-    const page = await browser.newPage({viewport:compactSize('miaomiao'),deviceScaleFactor:2,reducedMotion:'reduce'});
-    await page.exposeFunction('resizeBall', async ({open,character}, side = 'top', offset = 22) => {
-      const compact = compactSize(character);
-      await page.setViewportSize(!open ? compact : side === 'top' ? {width:226,height:396} : {width:side==='left'?358:386,height:compact.height});
-      return {side, offset};
-    });
+    const page = await browser.newPage({viewport:{width:650,height:440},deviceScaleFactor:2,reducedMotion:'reduce'});
+    await require('./ball-summary.cjs')(page);
+    const popupPage = page.frameLocator('#popup');
     const errors = [], clips = [];
     page.setDefaultTimeout(5000);
     page.on('pageerror', error => errors.push(error.message));
@@ -30,7 +26,10 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
     });
     await page.clock.setFixedTime(new Date(2026, 4, 15, 12, 0));
     await page.addInitScript(() => {
+      if (window !== top) return;
       const events = {};
+      window.dismissSummary = ()=>send('dismiss-ball-summary');
+      window.moves=0;
       window.day = new Date().toLocaleDateString('sv-SE');
       window.fixture = {settings:{goal:2000},goals:{},records:[]};
       window.send = (name,payload) => events[name]({payload:structuredClone(payload)});
@@ -42,9 +41,13 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
       AudioBufferSourceNode.prototype.start = function(...args) { window.plays++; return start.apply(this,args); };
       AudioBufferSourceNode.prototype.stop = function(...args) { window.stops++; return stop.apply(this,args); };
       window.__TAURI__ = {
+        window:{getCurrentWindow:()=>({startDragging:async()=>{window.moves++;}})},
         event:{listen:async (name,fn) => { events[name] = fn; }},
         core:{invoke:async (command,args) => {
-          if (command === 'layout_floating_ball') return resizeBall(args,window.side,window.offset);
+          if (command === 'set_ball_summary') return sendSummary(args.content);
+          if (command === 'move_floating_ball') { window.moves++;return; }
+          if (command === 'floating_ball_dragging') return window.holding;
+
           if (command === 'floating_ball_companion') return {character:'kurapika',voice:true};
           if (command === 'add_floating_ball_water') {
             if (window.fail) throw Error('记录失败');
@@ -56,47 +59,80 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
     });
     await page.goto('https://desktop.test/floating-ball.html');
     const character = page.getByRole('button',{name:/酷拉皮卡/});
-    const ball = page.locator('#water-ball'), bubble = page.locator('#drink-summary');
+    const ball = page.locator('#water-ball'), bubble = popupPage.locator('#drink-summary');
     const waitForSound = n => page.waitForFunction(count => window.plays === count,n);
     await character.waitFor();
     for (const name of ['miaomiao','kurapika']) {
       await page.evaluate(name=>setRole(name,false),name);
-      const compact = compactSize(name);
-      await page.waitForFunction(height=>innerHeight===height,compact.height);
-      for (const [side,offset] of [['left',176],['right',0],['top',0],['top',44]]) {
-        await page.evaluate(([side,offset])=>{window.side=side;window.offset=offset;},[side,offset]);
+      for (const side of ['left','right','top']) {
+        await page.evaluate(side=>{
+          window.side=side;
+          const rect=document.querySelector('.ball-stage').getBoundingClientRect();
+          popup.style.left=(rect.left+({top:-22,left:-179,right:163})[side])+'px';
+          popup.style.top=(rect.top-(side==='top'?148:0))+'px';
+        },side);
         const before = await ball.boundingBox();
         await page.locator('#miaomiao').dblclick();
         await bubble.waitFor();
-        const after = await ball.boundingBox(), box = await bubble.boundingBox();
-        assert.equal(after.x-offset,before.x);
-        assert.equal(after.y-(side==='top'?396-compact.height:0),before.y);
+        const box = await bubble.boundingBox();
+        assert.deepEqual(await ball.boundingBox(),before);
         const deco = await bubble.locator(name==='miaomiao'?'.kitty':'.crest').boundingBox();
-        assert.ok(deco.y>=0 && box.x>=0 && box.x+box.width<=page.viewportSize().width);
         const head = await page.locator('#miaomiao').boundingBox();
-        assert.ok(head.y>=0 && head.x+head.width<=page.viewportSize().width);
-        if (side==='left') assert.ok(box.x+box.width+10<=head.x && box.x+box.width<after.x+after.width/2);
+        assert.ok(deco.y>=0 && box.x>=0 && box.x+box.width<=page.viewportSize().width);
+        if (side==='left') assert.ok(box.x+box.width+10<=head.x);
         if (side==='right') assert.ok(box.x>=head.x+head.width);
         if (side==='top') assert.ok(box.y+box.height<=head.y);
-        await page.screenshot({path:path.join(output,name+'-'+side+'-'+offset+'.png'),omitBackground:true});
+        await page.screenshot({path:path.join(output,name+'-'+side+'.png'),omitBackground:true});
         await bubble.getByRole('button').click();
-        await page.waitForFunction(()=>!document.querySelector('.ball-stage').dataset.summary);
-        assert.deepEqual(page.viewportSize(),compact);
+        await page.waitForFunction(()=>popup.hidden);
         assert.deepEqual(await ball.boundingBox(),before);
       }
     }
+    // 记录每次隐藏和重新打开，避免只检查拖动结束时的最终画面。
+    await character.dblclick();
+    await bubble.waitFor();
+    await page.evaluate(()=>{
+      window.flashes=0;
+      const observer=new MutationObserver(changes=>{window.flashes+=changes.length;});
+      for (const element of [popup,popup.contentDocument.querySelector('#drink-summary')])
+        observer.observe(element,{attributes:true,attributeFilter:['hidden']});
+    });
+    await character.dblclick();
+    await page.evaluate(()=>{publish();publish();});
+    const lines=await bubble.allTextContents();
+    for (const mac of [true,false]) {
+      const before=await page.evaluate(mac=>{window.qingyinMacDrag=mac;window.holding=true;return moves;},mac);
+      const rect=await ball.boundingBox();
+      await page.mouse.move(rect.x+42,rect.y+38);
+      await page.mouse.down();
+      await page.mouse.move(rect.x+64,rect.y+24,{steps:4});
+      await page.waitForFunction(n=>moves>n,before);
+      for (const side of ['left','right','top']) {
+        await page.evaluate(side=>popupEvents['ball-summary-side']({payload:side}),side);
+        assert.equal(await popupPage.locator('body').getAttribute('data-summary'),side);
+      }
+      await page.waitForTimeout(5200);
+      assert.ok(await bubble.isVisible());
+      assert.deepEqual(await bubble.allTextContents(),lines);
+      await page.mouse.up();
+      await page.evaluate(()=>{window.holding=false;});
+      await page.waitForTimeout(250);
+      assert.ok(await bubble.isVisible());
+    }
+    assert.equal(await page.evaluate(()=>flashes),0);
+    await page.waitForFunction(()=>popup.hidden,null,{timeout:6500});
     await page.reload();
     await character.waitFor();
     await character.dblclick();
     await waitForSound(1);
     assert.match(clips.at(-1),/^start-[1-4]\.mp3$/);
-    assert.equal(await page.locator('#drink-total').textContent(),'今日 0 ml　还差 2000 ml');
+    assert.equal(await popupPage.locator('#drink-total').textContent(),'今日 0 ml　还差 2000 ml');
     const dialogue = ['又要核对一遍？','放心，数字没变。','……你在看我的杯子？','这样啊。那就换你监督我。'];
     for (const [i,line] of dialogue.entries()) {
       await character.dblclick();
       await waitForSound(i+2);
       await page.evaluate(()=>{publish();publish();});
-      assert.equal(await page.locator('#drink-remaining').textContent(),line);
+      assert.equal(await popupPage.locator('#drink-remaining').textContent(),line);
       assert.equal(clips.at(-1),'again-'+(i+1)+'.mp3');
       assert.equal(await page.evaluate(()=>window.stops),i+1);
     }
@@ -105,12 +141,12 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
     assert.equal(await page.evaluate(()=>window.stops),5);
     await ball.dblclick();
     await page.waitForFunction(()=>fixture.records.length===1);
-    assert.equal(await page.locator('#drink-amount').textContent(),'这杯 200 ml');
+    assert.equal(await popupPage.locator('#drink-amount').textContent(),'这杯 200 ml');
     assert.equal(await page.evaluate(()=>window.plays),5);
     await page.evaluate(()=>setRole('miaomiao',false));
     assert.ok(await bubble.isHidden());
     await page.locator('#miaomiao').dblclick();
-    assert.match(await page.locator('#drink-remaining').textContent(),/刚才那杯|一杯一杯/);
+    assert.match(await popupPage.locator('#drink-remaining').textContent(),/刚才那杯|一杯一杯/);
     await page.evaluate(()=>{setRole('kurapika');window.fail=true;});
     await ball.dblclick();
     assert.ok(await bubble.isHidden());
@@ -143,7 +179,7 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
       await cat.dblclick();
       await waitForSound(i+9);
       await page.evaluate(()=>{publish();publish();});
-      assert.equal(await page.locator('#drink-remaining').textContent(),line);
+      assert.equal(await popupPage.locator('#drink-remaining').textContent(),line);
       assert.equal(clips.at(-1),'again-'+(i+1)+'.mp3');
     }
     assert.equal(await page.evaluate(()=>fixture.records.length),0);
@@ -167,9 +203,11 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
         for (let i=0;i<count;i++) {
           const now = Date.now()+i*(late?1500:12000);
           const item = role.select({today:scene==='drink'?[old,recent]:last?[last]:[],amount,goal:2000},current,last,now);
-          const p = document.getElementById('drink-remaining');
+          const p = popup.contentDocument.getElementById('drink-remaining');
+          popup.hidden = false;
+          popup.contentDocument.body.dataset.character = name;
           p.textContent = item.text;
-          document.getElementById('drink-summary').hidden = false;
+          popup.contentDocument.getElementById('drink-summary').hidden = false;
           if (p.scrollWidth > p.clientWidth+1) throw Error('台词溢出 '+item.text);
           result[scene].push(item.url);
         }
@@ -218,7 +256,7 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
     await cat.dblclick();
     await waitForSound(1);
     assert.equal(clips.at(-1),'late-1.mp3');
-    assert.equal(await page.locator('#drink-remaining').textContent(),'还没睡呀？我陪你。');
+    assert.equal(await popupPage.locator('#drink-remaining').textContent(),'还没睡呀？我陪你。');
     assert.deepEqual(errors,[]);
     console.log('两位角色验证通过，覆盖每日随机、跨天及重启、端杯、连续双击、共用静音、跨账户停止和 54 段配音解码。');
   } finally { await browser.close(); }

@@ -7,120 +7,77 @@ mod implementation;
 pub use implementation::*;
 
 use crate::floating_ball::WIDTH;
-use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize, WebviewWindow};
+use tauri::{PhysicalPosition, PhysicalRect, WebviewWindow};
 
-#[derive(serde::Serialize)]
-pub struct Layout {
-    side: &'static str,
-    // 网页以逻辑像素定位角色，原生窗口以物理像素贴合工作区。
-    pub offset: f64,
-    #[serde(skip)]
-    frame: PhysicalRect<i32, u32>,
+pub fn resize_character(window: &WebviewWindow, height: u32) -> Result<(), String> {
+    let Some(monitor) = window.current_monitor().map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let size = tauri::LogicalSize::new(WIDTH, height).to_physical::<u32>(monitor.scale_factor());
+    let current = window.outer_size().map_err(|e| e.to_string())?;
+    if current != size {
+        let mut position = window.outer_position().map_err(|e| e.to_string())?;
+        position.y = (position.y + current.height as i32 - size.height as i32)
+            .max(monitor.work_area().position.y);
+        set_frame(window, &PhysicalRect { position, size })?;
+    }
+    Ok(())
 }
 
-fn layout(
-    current: PhysicalRect<i32, u32>,
+pub const SUMMARY_WIDTH: u32 = 226;
+pub const SUMMARY_HEIGHT: u32 = 148;
+
+// 气泡独立移动，角色窗口始终保持紧凑。贴边时只平移气泡，不改变抓取点。
+pub fn summary_position(
+    ball: PhysicalPosition<i32>,
     area: &PhysicalRect<i32, u32>,
     scale: f64,
-    offset: f64,
-    open: bool,
-    compact_height: u32,
-) -> Layout {
-    let px = |value: f64| (value * scale).round() as i32;
-    let width = px(WIDTH as f64);
-    let height = px(compact_height as f64);
-    // 以收起时的左下角为锚点，避免反复展开时累积取整误差。
-    let x = current.position.x + px(offset);
-    let bottom = (current.position.y + current.size.height as i32).max(area.position.y + height);
-    let right = area.position.x + area.size.width as i32;
-    let (side, w, h, left) = if !open {
-        ("closed", width, height, x)
-    } else if bottom - area.position.y >= px(396.) {
-        let w = px(226.);
-        let left = (x - (w - width) / 2).clamp(area.position.x, (right - w).max(area.position.x));
-        ("top", w, px(396.), left)
-    } else if x - area.position.x >= px(176.) {
-        // 角色坐在水球右侧，左边的气泡可利用球面上方的空白。
-        ("left", width + px(176.), height, x - px(176.))
+) -> (&'static str, PhysicalPosition<i32>) {
+    let px = |value: i32| (value as f64 * scale).round() as i32;
+    let top = area.position.y;
+    let left = area.position.x;
+    let right = left + area.size.width as i32 - px(SUMMARY_WIDTH as i32);
+    let (side, x, y) = if ball.y - top >= px(SUMMARY_HEIGHT as i32) {
+        ("top", ball.x - px(22), ball.y - px(SUMMARY_HEIGHT as i32))
+    } else if ball.x - left >= px(179) {
+        ("left", ball.x - px(179), ball.y)
     } else {
-        ("right", width + px(204.), height, x)
+        ("right", ball.x + px(163), ball.y)
     };
-    Layout {
+    (
         side,
-        offset: (x - left) as f64 / scale,
-        frame: PhysicalRect {
-            position: PhysicalPosition::new(left, bottom - h),
-            size: PhysicalSize::new(w as u32, h as u32),
-        },
-    }
-}
-
-pub fn resize(
-    window: &WebviewWindow,
-    offset: f64,
-    open: bool,
-    compact_height: u32,
-) -> Result<Layout, String> {
-    let monitor = window
-        .current_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or("无法获取悬浮球所在屏幕")?;
-    let current = PhysicalRect {
-        position: window.outer_position().map_err(|e| e.to_string())?,
-        size: window.outer_size().map_err(|e| e.to_string())?,
-    };
-    let next = layout(
-        current,
-        monitor.work_area(),
-        monitor.scale_factor(),
-        offset,
-        open,
-        compact_height,
-    );
-    set_frame(window, &next.frame)?;
-    Ok(next)
+        PhysicalPosition::new(x.clamp(left, right.max(left)), y),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn summary_prefers_top_then_left_then_right_and_restores_anchor() {
+    fn summary_follows_ball_across_edges_without_changing_ball_bounds() {
         let area = PhysicalRect {
             position: PhysicalPosition::new(-1920, 40),
-            size: PhysicalSize::new(1920, 1040),
+            size: tauri::PhysicalSize::new(1920, 1040),
         };
-        for height in [248, 268] {
-            for scale in [1., 1.25, 1.5, 2.] {
-                let px = |v: f64| (v * scale).round() as i32;
-                let size = PhysicalSize::new(px(182.) as u32, px(height as f64) as u32);
-                let top = 40 + px(396.) - size.height as i32;
-                let left = -1920 + px(176.);
-                for (x, y, side) in [
-                    (-1920, top, "top"),
-                    (left, top, "top"),
-                    (-(size.width as i32), top, "top"),
-                    (left, top - 1, "left"),
-                    (left - 1, 40, "right"),
-                    (-1920, 40, "right"),
-                ] {
-                    let position = PhysicalPosition::new(x, y);
-                    let expanded = layout(
-                        PhysicalRect { position, size },
-                        &area,
-                        scale,
-                        0.,
-                        true,
-                        height,
-                    );
-                    assert_eq!(expanded.side, side);
-                    let frame = expanded.frame;
-                    assert!(frame.position.x >= -1920 && frame.position.y >= 40);
-                    assert!(frame.position.x + frame.size.width as i32 <= 0);
-                    let closed = layout(frame, &area, scale, expanded.offset, false, height);
-                    assert_eq!(closed.frame.position, position);
-                    assert_eq!(closed.frame.size, size);
+        for scale in [1., 1.25, 1.5, 2.] {
+            let px = |v: f64| (v * scale).round() as i32;
+            let top = 40 + px(148.);
+            let left = -1920 + px(179.);
+            for (x, y, side) in [
+                (-1920, top, "top"),
+                (left, top, "top"),
+                (-px(182.), top, "top"),
+                (left, top - 1, "left"),
+                (left - 1, 40, "right"),
+                (-1920, 40, "right"),
+            ] {
+                let (actual, pos) = summary_position(PhysicalPosition::new(x, y), &area, scale);
+                assert_eq!(actual, side);
+                assert!(pos.x >= -1920 && pos.y >= 40 && pos.x + px(226.) <= 0);
+                if side == "top" {
+                    assert_eq!(pos.y + px(148.), y);
+                } else {
+                    assert_eq!(pos.y, y);
                 }
             }
         }

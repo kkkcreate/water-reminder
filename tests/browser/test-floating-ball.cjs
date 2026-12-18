@@ -16,13 +16,16 @@ const assert=require('node:assert/strict');
  try{
   const page=await browser.newPage({viewport:{width:226,height:396}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  await require('./ball-summary.cjs')(page);
   await page.addInitScript(()=>{
+   if(window!==top)return;
    window.fixture={settings:{goal:2000},goals:{'2020-01-01':2000},records:[]};window.drags=0;window.addCalls=0;window.drinkAmount=200;window.addFail=false;
    const initialAmount=Number(new URL(location.href).searchParams.get('amount'));
    if(initialAmount)fixture.records.push({id:'today',day:new Date().toLocaleDateString('sv-SE'),amount:initialAmount});
    if(new URL(location.href).searchParams.has('hidden')){window.mockHidden=true;Object.defineProperty(document,'hidden',{get:()=>window.mockHidden});}
-   window.__TAURI__={core:{invoke:async command=>{
-    if(command==='layout_floating_ball')return {side:'top',offset:22};
+   window.__TAURI__={core:{invoke:async (command,args)=>{
+    if(command==='set_ball_summary')return sendSummary(args.content);
+    if(command==='floating_ball_dragging')return window.holdDrag===true;
     if(command==='move_floating_ball'){window.moves++;return;}
     if(command==='add_floating_ball_water'){
      window.addCalls++;await new Promise(resolve=>setTimeout(resolve,120));
@@ -31,12 +34,12 @@ const assert=require('node:assert/strict');
      window.publish();await new Promise(resolve=>setTimeout(resolve,60));
     }
     return structuredClone(fixture);
-   }},event:{listen:async(name,fn)=>{window.publish=()=>fn({payload:structuredClone(fixture)});}},window:{getCurrentWindow:()=>({startDragging:async()=>{window.drags++;}})}};
+   }},event:{listen:async(name,fn)=>{if(name==='dismiss-ball-summary'){window.dismissSummary=fn;return;}window.publish=()=>fn({payload:structuredClone(fixture)});}},window:{getCurrentWindow:()=>({startDragging:async()=>{window.drags++;}})}};
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/floating-ball.html`);
   await page.waitForFunction(()=>document.querySelector('#percentage').textContent==='0%');
   const ball=page.locator('#water-ball');
-  const dialog=page.getByRole('dialog'),cat=page.locator('#miaomiao');
+  const dialog=page.frameLocator('#popup').getByRole('dialog'),cat=page.locator('#miaomiao');
   async function checkSummary(labels){
    await dialog.waitFor({state:'visible',timeout:4000});
    const [amount,progress,line]=await dialog.locator('p').allTextContents();
@@ -45,7 +48,7 @@ const assert=require('node:assert/strict');
    assert.ok(await dialog.evaluate(el=>{
     const rect=el.getBoundingClientRect();
     return rect.left>=0&&rect.right<=innerWidth&&el.querySelector('.kitty').getBoundingClientRect().top>=0&&
-     rect.bottom+12<=document.querySelector('#miaomiao').getBoundingClientRect().top&&
+     rect.bottom+12<=innerHeight&&
      [...el.querySelectorAll('p')].every(line=>line.scrollWidth<=line.clientWidth);
    }),'气泡和猫耳完整显示在喵喵头顶，文字不溢出');
   }

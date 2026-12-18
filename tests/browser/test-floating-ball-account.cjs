@@ -6,12 +6,15 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch({channel:require('./browser-channel.cjs'),headless:true});
  try{
   const page=await browser.newPage({viewport:{width:226,height:396}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await require('./ball-summary.cjs')(page);
   await page.addInitScript(()=>{
+   if(window!==top)return;
    const day=new Date().toLocaleDateString('sv-SE');
    const make=(id,amount,goal)=>({settings:{goal},goals:{[day]:goal},records:[{id:'saved',day,amount}],account:id?{user:{id}}:null});
    window.local=make(null,400,2000);window.remote=make(7,800,1000);window.fixture=structuredClone(local);window.requests=[];window.delay=0;
    window.__TAURI__={core:{invoke:async(command,args)=>{
-    if(command==='layout_floating_ball')return {side:'top',offset:22};
+    if(command==='set_ball_summary')return sendSummary(args.content);
+    if(command==='floating_ball_dragging')return window.holdDrag===true;
     if(command==='add_floating_ball_water'){
      const origin=fixture.account?.user.id??null;requests.push(args.expectedAccount);
      await new Promise(resolve=>setTimeout(resolve,delay));
@@ -19,7 +22,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
      const target=origin?remote:local;target.records.push({id:'added',day,amount:200});fixture=structuredClone(target);publish();
     }
     return structuredClone(fixture);
-   }},event:{listen:async(name,fn)=>{window.publish=()=>fn({payload:structuredClone(fixture)});}},window:{getCurrentWindow:()=>({startDragging:async()=>{}})}};
+   }},event:{listen:async(name,fn)=>{if(name==='dismiss-ball-summary'){window.dismissSummary=fn;return;}window.publish=()=>fn({payload:structuredClone(fixture)});}},window:{getCurrentWindow:()=>({startDragging:async()=>{}})}};
    window.switchAccount=loggedIn=>{fixture=structuredClone(loggedIn?remote:local);publish();};
   });
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -33,7 +36,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
    // 在同一帧读取起始状态，避免下一帧的下降动画已经改变整数百分比。
    const start=await page.evaluate(value=>{
     switchAccount(value);
-    return {hidden:document.querySelector('#drink-summary').hidden,percent:document.querySelector('#percentage').textContent};
+    return {hidden:popup.hidden,percent:document.querySelector('#percentage').textContent};
    },loggedIn);
    assert.ok(start.hidden,'切换账户立即收起之前的饮水详情');
    assert.equal(start.percent,from+'%','目标改变不能使起始百分比跳变');
@@ -50,12 +53,12 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
   }
   await switchAndCheck(true,20,80);
   await page.locator('#miaomiao').dblclick();
-  assert.deepEqual(await page.locator('#drink-amount,#drink-total').allTextContents(),['上次喝了 800 ml 哦～','今日 800 ml　还差 200 ml']);
+  assert.deepEqual(await page.frameLocator('#popup').locator('#drink-amount,#drink-total').allTextContents(),['上次喝了 800 ml 哦～','今日 800 ml　还差 200 ml']);
   await page.keyboard.press('Escape');
   await page.evaluate(()=>{remote.records.push({id:'other-device',day:remote.records[0].day,amount:100});});
   await page.locator('#water-ball').dblclick();
-  await page.getByRole('dialog').waitFor({state:'visible'});
-  assert.deepEqual(await page.locator('#drink-amount,#drink-total').allTextContents(),['咕嘟～这次喝了 200 ml','今日 1100 ml　已达标'],'其他设备同步的水量不应算进本次饮水');
+  await page.frameLocator('#popup').getByRole('dialog').waitFor({state:'visible'});
+  assert.deepEqual(await page.frameLocator('#popup').locator('#drink-amount,#drink-total').allTextContents(),['咕嘟～这次喝了 200 ml','今日 1100 ml　已达标'],'其他设备同步的水量不应算进本次饮水');
   await page.waitForFunction(()=>document.querySelector('#water-ball').getAttribute('aria-busy')==='false',{},{timeout:12000});
   assert.equal(await page.locator('#percentage').textContent(),'110%');
   assert.deepEqual(await page.evaluate(()=>({remote:remote.records.reduce((sum,r)=>sum+r.amount,0),local:local.records.reduce((sum,r)=>sum+r.amount,0),requests})),{remote:1100,local:400,requests:[7]});

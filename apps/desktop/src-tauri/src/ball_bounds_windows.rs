@@ -143,21 +143,12 @@ pub fn smoke_check(window: &tauri::WebviewWindow) -> Result<(), String> {
     if !valid {
         return Err("悬浮球未被找回到屏幕工作区".into());
     }
-    // 在打包后的实际窗口上检查非可调整大小窗口也能展开并准确还原。
-    let compact = window.outer_size().map_err(|e| e.to_string())?;
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let height = (compact.height as f64 / scale).round() as u32;
-    let expanded = super::resize(window, 0., true, height)?;
-    let size = window.outer_size().map_err(|e| e.to_string())?;
-    super::resize(window, expanded.offset, false, height)?;
-    if size != expanded.frame.size
-        || size == compact
-        || window.outer_position().map_err(|e| e.to_string())? != original
-        || window.outer_size().map_err(|e| e.to_string())? != compact
-    {
-        return Err("悬浮球展开或收起后窗口边界异常".into());
-    }
     Ok(())
+}
+
+#[tauri::command]
+pub fn floating_ball_dragging() -> bool {
+    DRAGGING.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]

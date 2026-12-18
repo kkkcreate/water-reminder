@@ -7,7 +7,6 @@ pub const HEIGHT: u32 = 248;
 pub const KURAPIKA_HEIGHT: u32 = 268;
 
 pub struct FloatingBall {
-    summary_offset: Mutex<f64>,
     file: PathBuf,
     enabled: Mutex<bool>,
     amount_file: PathBuf,
@@ -82,7 +81,6 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
     let companion_file = file.with_file_name("floating-ball-companion.json");
     let companion = read_companion(&companion_file);
     app.manage(FloatingBall {
-        summary_offset: Mutex::new(0.0),
         file,
         enabled: Mutex::new(enabled),
         amount_file,
@@ -90,6 +88,7 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
         companion_file,
         companion: Mutex::new(companion),
     });
+    crate::ball_summary::setup(app)?;
     let window = WebviewWindowBuilder::new(
         app,
         "floating-ball",
@@ -132,24 +131,19 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn layout_floating_ball(
+pub fn resize_floating_character(
     window: tauri::WebviewWindow,
-    state: tauri::State<FloatingBall>,
-    open: bool,
     character: Character,
-) -> Result<crate::ball_bounds::Layout, String> {
+) -> Result<(), String> {
     if window.label() != "floating-ball" {
         return Err("无效的悬浮球布局请求".into());
     }
-    let mut offset = state.summary_offset.lock().unwrap();
     let height = if character == Character::Kurapika {
         KURAPIKA_HEIGHT
     } else {
         HEIGHT
     };
-    let layout = crate::ball_bounds::resize(&window, *offset, open, height)?;
-    *offset = layout.offset;
-    Ok(layout)
+    crate::ball_bounds::resize_character(&window, height)
 }
 
 #[tauri::command]
@@ -207,6 +201,7 @@ pub fn set_floating_ball(
         crate::ball_bounds::keep_visible(&window);
         window.show()
     } else {
+        let _ = crate::ball_summary::hide(&app);
         window.hide()
     };
     if let Err(error) = result {

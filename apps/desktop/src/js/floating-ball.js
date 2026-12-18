@@ -8,8 +8,6 @@
   const context = rain.getContext('2d');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const character = document.getElementById('miaomiao');
-  const dialog = document.getElementById('drink-summary');
-  const closeButton = dialog.querySelector('button');
   const stage = ball.parentElement;
   let companion = miaomiao, voiceEnabled = false, dialogue, preference, daily;
   let dragging = false, sipStep = -1, sipRequest, sipPrevious, elapsed = 0, sipRecord;
@@ -63,34 +61,20 @@
     const today = next.records.filter(record => record.day === day);
     return {day, today, amount:today.reduce((sum, record) => sum + record.amount, 0), goal:Number(next.goals[goalDay] || next.settings.goal), key:`${day}:${next.account?.user.id ?? 'local'}`};
   }
-  let dismissTimer, dialogRecord, expanded = false, sizedFor = companion, resizing = Promise.resolve();
-  function resizeSummary(open) {
-    if (expanded === open && sizedFor === companion) return resizing;
-    expanded = open;
-    sizedFor = companion;
-    const character = companion.character;
-    // 依次处理展开和收起，快速切换角色或开始拖动时以最后一次请求为准。
-    resizing = resizing.then(async () => {
-      const {side, offset} = await api.core.invoke('layout_floating_ball', {open, character});
-      if (open) stage.dataset.summary = side;
-      else delete stage.dataset.summary;
-      stage.style.setProperty('--offset', offset + 'px');
-    }).catch(error => {
-      sizedFor = undefined;
-      console.warn('调整悬浮球窗口失败', error);
-    });
-    return resizing;
+  let dismissTimer, dialogRecord, lastContent;
+  function dismissAfter(delay) {
+    clearTimeout(dismissTimer);
+    if (!dragging && dialogue) dismissTimer = setTimeout(hideSummary, delay);
   }
-  function resetSummary() {
+  function hideSummary() {
     clearTimeout(dismissTimer);
     companionVoice.stop();
     dialogue = undefined;
-    dialog.hidden = true;
     dialogRecord = undefined;
-  }
-  function hideSummary() {
-    resetSummary();
-    return resizeSummary(false);
+    if (lastContent) {
+      lastContent = undefined;
+      api.core.invoke('set_ball_summary', {content:null}).catch(error => console.warn('关闭饮水详情失败', error));
+    }
   }
   // 只在悬浮球窗口抽取，按饮水记录的本地日期保存，重启或临时切换角色不重抽。
   function dailyCharacter(day) {
@@ -117,27 +101,11 @@
       companion = next;
       hideSummary();
       stage.dataset.character = next.character;
+      api.core.invoke('resize_floating_character', {character:next.character}).catch(error => console.warn('调整角色窗口失败', error));
       character.setAttribute('aria-label', next.name + '，双击查看今日饮水，按住拖动');
     }
     voiceEnabled = value?.voice === true;
     if (!voiceEnabled) companionVoice.stop();
-  }
-  function volume(amount) {
-    const value = document.createElement('strong');
-    const unit = document.createElement('small');
-    unit.textContent = 'ml';
-    value.append(`${amount} `, unit);
-    return value;
-  }
-  function updateLine(id, prefix, amount, suffix = '') {
-    const line = document.getElementById(id);
-    // 避免每秒的相同状态广播触发屏幕阅读器重复播报。
-    if (amount === undefined) {
-      if (line.textContent !== prefix) line.textContent = prefix;
-      return;
-    }
-    if (line.textContent === `${prefix}${amount} ml${suffix}`) return;
-    line.replaceChildren(prefix, volume(amount), suffix);
   }
   function renderSummary({today, amount, goal}) {
     // 取实际记录，水位动画中的百分比和云端同步前后的差值都不能代表本次饮水量。
@@ -146,39 +114,33 @@
       Date.parse(latest?.at) > Date.parse(item.at) ? latest : item, null);
     // 状态每秒刷新，只有主动打开气泡才选择下一句。
     dialogue ??= companion.select({today, amount, goal}, current, last);
-    if (companion === kurapika) {
-      updateLine('drink-amount', current ? '这杯 ' : last ? '上次 ' : '今天还没记录', last?.amount);
-    } else if (current) updateLine('drink-amount', '咕嘟～这次喝了 ', current.amount);
-    else if (last) updateLine('drink-amount', '上次喝了 ', last.amount, ' 哦～');
-    else updateLine('drink-amount', '今天的第一杯在等你哦～');
-    const total = document.getElementById('drink-total');
-    const rest = goal - amount;
-    if (total.dataset.progress !== `${amount}/${goal}`) {
-      total.dataset.progress = `${amount}/${goal}`;
-      total.replaceChildren('今日 ', volume(amount), ...(rest > 0 ? ['　还差 ', volume(rest)] : ['　已达标']));
-    }
-    updateLine('drink-remaining', dialogue.text);
+    const content = {character:companion.character, current:Boolean(current), last:last?.amount ?? null,
+      amount, goal, text:dialogue.text};
+    // 状态广播没有改变可见文字时，不重绘气泡，也不重置关闭时间。
+    const key = JSON.stringify(content);
+    if (key === lastContent) return;
+    lastContent = key;
+    api.core.invoke('set_ball_summary', {content}).catch(error => {
+      if (lastContent === key) lastContent = undefined;
+      console.warn('更新饮水详情失败', error);
+    });
   }
   function showSummary(record) {
     if (!state || document.hidden || dragging || (!record && performance.now() < dragUntil)) return;
     const value = summary(state);
     if (value.key !== stateKey) return;
-    resetSummary();
+    companionVoice.stop();
+    dialogue = undefined;
     dialogRecord = record;
     renderSummary(value);
-    resizeSummary(true).then(() => {
-      if (expanded && stage.dataset.summary) dialog.hidden = false;
-    });
-    dismissTimer = setTimeout(hideSummary, 5000);
+    dismissAfter(5000);
     if (voiceEnabled) {
       if (!record) companionVoice.activate();
       companionVoice.play(dialogue.url, duration => {
-        clearTimeout(dismissTimer);
-        dismissTimer = setTimeout(hideSummary, Math.max(5000, duration * 1000 + 400));
+        dismissAfter(Math.max(5000, duration * 1000 + 400));
       });
     }
   }
-  closeButton.addEventListener('click', hideSummary);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') hideSummary(); });
   character.addEventListener('dblclick', event => {
     if (event.button === 0) { event.preventDefault(); showSummary(); }
@@ -239,7 +201,7 @@
       beginFill(value, fromLevel, value.amount < displayedAmount ? 'drain' : 'sync');
       startEffects('sync'); return;
     }
-    if (!dialog.hidden) renderSummary(value);
+    if (dialogue) renderSummary(value);
     if (first && value.amount > 0 && !motion.matches) introPending = true;
     if (introPending) { if (document.hidden) paint(0, value.goal, 100); else startIntro(value); return; }
     // 原生窗口每秒广播状态；保存响应和重复广播不能让水位提前跳到终点。
@@ -400,7 +362,18 @@
   function endDrag() {
     if (!dragging) return;
     dragging = false; dragUntil = performance.now() + 400;
+    dismissAfter(5000);
     if (sipStep >= 0) sipRequest = requestAnimationFrame(advanceSip);
+  }
+  // Windows 的拖动请求在系统接管鼠标后即可返回，等待真正松手再恢复倒计时。
+  async function finishWindowsDrag() {
+    try {
+      if (dialogue && await api.core.invoke('floating_ball_dragging') === true) {
+        setTimeout(finishWindowsDrag, 120);
+        return;
+      }
+    } catch (error) { console.warn('读取拖动状态失败', error); }
+    endDrag();
   }
   function clearPointer(event) {
     if (!pointer || (event.pointerId !== undefined && event.pointerId !== pointer.id)) return;
@@ -422,20 +395,15 @@
       anchor:{x:event.clientX - rect.left, y:event.clientY - rect.top}};
     target.setPointerCapture(event.pointerId);
   });
-  stage.addEventListener('pointermove', async event => {
+  stage.addEventListener('pointermove', event => {
     if (!pointer || pointer.id !== event.pointerId) return;
     if (!(event.buttons & 1)) { clearPointer(event); return; }
     if (!dragging) {
       if (Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) < 5) return;
       dragging = true;
       cancelAnimationFrame(sipRequest); sipPrevious = undefined;
-      const active = pointer;
-      active.resizing = true;
-      await hideSummary();
-      if (pointer !== active) return;
-      active.resizing = false;
+      clearTimeout(dismissTimer);
     }
-    if (pointer.resizing) return;
     if (window.qingyinMacDrag) {
       // 保留按下时的抓取点，原生层使用指针所在屏幕的工作区。
       api.core.invoke('move_floating_ball', pointer.anchor).catch(error => {
@@ -446,7 +414,10 @@
     const {target, id} = pointer;
     pointer = undefined;
     if (target.hasPointerCapture(id)) target.releasePointerCapture(id);
-    api.window.getCurrentWindow().startDragging().catch(error => console.warn('悬浮球拖动失败', error)).finally(endDrag);
+    api.window.getCurrentWindow().startDragging().catch(error => console.warn('悬浮球拖动失败', error)).finally(() => {
+      if (dialogue) setTimeout(finishWindowsDrag, 100);
+      else endDrag();
+    });
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) stage.addEventListener(type, clearPointer);
   window.addEventListener('blur', clearPointer);
@@ -455,6 +426,7 @@
     if (document.hidden && animation) { stopEffects(); const current = summary(state); paint(current.amount, current.goal); }
     else if (!document.hidden && introPending && state) startIntro(summary(state));
   });
+  api.event.listen('dismiss-ball-summary', hideSummary);
   async function initialize() {
     let received = false;
     await api.event.listen('state-changed', event => { received = true; receive(event.payload); });
