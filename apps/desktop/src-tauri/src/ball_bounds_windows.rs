@@ -8,6 +8,29 @@ use windows_sys::Win32::{
 static DRAGGING: AtomicBool = AtomicBool::new(false);
 const SUBCLASS_ID: usize = 0x5142;
 
+pub(super) fn set_frame(
+    window: &tauri::WebviewWindow,
+    frame: &tauri::PhysicalRect<i32, u32>,
+) -> Result<(), String> {
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
+    // 一次调整尺寸和位置，避免先改变尺寸时被工作区边界推走。
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            frame.position.x,
+            frame.position.y,
+            frame.size.width as i32,
+            frame.size.height as i32,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
 fn constrain(rect: RECT, area: RECT) -> RECT {
     let width = rect.right - rect.left;
     let height = rect.bottom - rect.top;
@@ -117,11 +140,24 @@ pub fn smoke_check(window: &tauri::WebviewWindow) -> Result<(), String> {
             })
     };
     window.set_position(original).map_err(|e| e.to_string())?;
-    if valid {
-        Ok(())
-    } else {
-        Err("悬浮球未被找回到屏幕工作区".into())
+    if !valid {
+        return Err("悬浮球未被找回到屏幕工作区".into());
     }
+    // 在打包后的实际窗口上检查非可调整大小窗口也能展开并准确还原。
+    let compact = window.outer_size().map_err(|e| e.to_string())?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let height = (compact.height as f64 / scale).round() as u32;
+    let expanded = super::resize(window, 0., true, height)?;
+    let size = window.outer_size().map_err(|e| e.to_string())?;
+    super::resize(window, expanded.offset, false, height)?;
+    if size != expanded.frame.size
+        || size == compact
+        || window.outer_position().map_err(|e| e.to_string())? != original
+        || window.outer_size().map_err(|e| e.to_string())? != compact
+    {
+        return Err("悬浮球展开或收起后窗口边界异常".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

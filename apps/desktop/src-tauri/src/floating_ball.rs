@@ -1,11 +1,13 @@
 use std::{fs, path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-// 角色和水球固定在底部，顶部留出气泡和装饰，显示详情时不移动窗口。
-pub const WIDTH: u32 = 226;
-pub const HEIGHT: u32 = 396;
+// 只包住水球、阴影和两种角色的完整端杯动作。
+pub const WIDTH: u32 = 182;
+pub const HEIGHT: u32 = 248;
+pub const KURAPIKA_HEIGHT: u32 = 268;
 
 pub struct FloatingBall {
+    summary_offset: Mutex<f64>,
     file: PathBuf,
     enabled: Mutex<bool>,
     amount_file: PathBuf,
@@ -80,6 +82,7 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
     let companion_file = file.with_file_name("floating-ball-companion.json");
     let companion = read_companion(&companion_file);
     app.manage(FloatingBall {
+        summary_offset: Mutex::new(0.0),
         file,
         enabled: Mutex::new(enabled),
         amount_file,
@@ -126,6 +129,27 @@ pub fn setup(app: &tauri::AppHandle, file: PathBuf) -> Result<(), String> {
         window.show().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn layout_floating_ball(
+    window: tauri::WebviewWindow,
+    state: tauri::State<FloatingBall>,
+    open: bool,
+    character: Character,
+) -> Result<crate::ball_bounds::Layout, String> {
+    if window.label() != "floating-ball" {
+        return Err("无效的悬浮球布局请求".into());
+    }
+    let mut offset = state.summary_offset.lock().unwrap();
+    let height = if character == Character::Kurapika {
+        KURAPIKA_HEIGHT
+    } else {
+        HEIGHT
+    };
+    let layout = crate::ball_bounds::resize(&window, *offset, open, height)?;
+    *offset = layout.offset;
+    Ok(layout)
 }
 
 #[tauri::command]

@@ -1,5 +1,15 @@
 use tauri::{PhysicalPosition, WebviewWindow};
 
+pub(super) fn set_frame(
+    window: &WebviewWindow,
+    frame: &tauri::PhysicalRect<i32, u32>,
+) -> Result<(), String> {
+    window.set_size(frame.size).map_err(|e| e.to_string())?;
+    window
+        .set_position(frame.position)
+        .map_err(|e| e.to_string())
+}
+
 extern "C" {
     fn qingyin_drag_ball(window: *mut std::ffi::c_void, x: f64, y: f64);
     fn qingyin_ball_accepts_first_mouse(window: *mut std::ffi::c_void) -> bool;
@@ -104,7 +114,7 @@ mod tests {
                 tauri::PhysicalSize::new(WIDTH * 2, HEIGHT * 2),
                 &area
             ),
-            PhysicalPosition::new(-452, 288)
+            PhysicalPosition::new(-364, 584)
         );
         assert_eq!(
             constrain(

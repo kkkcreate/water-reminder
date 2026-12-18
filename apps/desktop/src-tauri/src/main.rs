@@ -490,6 +490,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             floating_ball::floating_ball_status,
             floating_ball::set_floating_ball,
+            floating_ball::layout_floating_ball,
             floating_ball::floating_ball_amount,
             floating_ball::set_floating_ball_amount,
             floating_ball::floating_ball_companion,

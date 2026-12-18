@@ -10,7 +10,13 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
   fs.mkdirSync(output, {recursive:true});
   const browser = await chromium.launch({channel:require('./browser-channel.cjs'),headless:true,args:['--mute-audio']});
   try {
-    const page = await browser.newPage({viewport:{width:226,height:396},deviceScaleFactor:2,reducedMotion:'reduce'});
+    const compactSize = name => ({width:182,height:name==='kurapika'?268:248});
+    const page = await browser.newPage({viewport:compactSize('miaomiao'),deviceScaleFactor:2,reducedMotion:'reduce'});
+    await page.exposeFunction('resizeBall', async ({open,character}, side = 'top', offset = 22) => {
+      const compact = compactSize(character);
+      await page.setViewportSize(!open ? compact : side === 'top' ? {width:226,height:396} : {width:side==='left'?358:386,height:compact.height});
+      return {side, offset};
+    });
     const errors = [], clips = [];
     page.setDefaultTimeout(5000);
     page.on('pageerror', error => errors.push(error.message));
@@ -37,7 +43,8 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
       AudioBufferSourceNode.prototype.stop = function(...args) { window.stops++; return stop.apply(this,args); };
       window.__TAURI__ = {
         event:{listen:async (name,fn) => { events[name] = fn; }},
-        core:{invoke:async command => {
+        core:{invoke:async (command,args) => {
+          if (command === 'layout_floating_ball') return resizeBall(args,window.side,window.offset);
           if (command === 'floating_ball_companion') return {character:'kurapika',voice:true};
           if (command === 'add_floating_ball_water') {
             if (window.fail) throw Error('记录失败');
@@ -51,6 +58,34 @@ const csp = require('../../apps/desktop/src-tauri/tauri.conf.json').app.security
     const character = page.getByRole('button',{name:/酷拉皮卡/});
     const ball = page.locator('#water-ball'), bubble = page.locator('#drink-summary');
     const waitForSound = n => page.waitForFunction(count => window.plays === count,n);
+    await character.waitFor();
+    for (const name of ['miaomiao','kurapika']) {
+      await page.evaluate(name=>setRole(name,false),name);
+      const compact = compactSize(name);
+      await page.waitForFunction(height=>innerHeight===height,compact.height);
+      for (const [side,offset] of [['left',176],['right',0],['top',0],['top',44]]) {
+        await page.evaluate(([side,offset])=>{window.side=side;window.offset=offset;},[side,offset]);
+        const before = await ball.boundingBox();
+        await page.locator('#miaomiao').dblclick();
+        await bubble.waitFor();
+        const after = await ball.boundingBox(), box = await bubble.boundingBox();
+        assert.equal(after.x-offset,before.x);
+        assert.equal(after.y-(side==='top'?396-compact.height:0),before.y);
+        const deco = await bubble.locator(name==='miaomiao'?'.kitty':'.crest').boundingBox();
+        assert.ok(deco.y>=0 && box.x>=0 && box.x+box.width<=page.viewportSize().width);
+        const head = await page.locator('#miaomiao').boundingBox();
+        assert.ok(head.y>=0 && head.x+head.width<=page.viewportSize().width);
+        if (side==='left') assert.ok(box.x+box.width+10<=head.x && box.x+box.width<after.x+after.width/2);
+        if (side==='right') assert.ok(box.x>=head.x+head.width);
+        if (side==='top') assert.ok(box.y+box.height<=head.y);
+        await page.screenshot({path:path.join(output,name+'-'+side+'-'+offset+'.png'),omitBackground:true});
+        await bubble.getByRole('button').click();
+        await page.waitForFunction(()=>!document.querySelector('.ball-stage').dataset.summary);
+        assert.deepEqual(page.viewportSize(),compact);
+        assert.deepEqual(await ball.boundingBox(),before);
+      }
+    }
+    await page.reload();
     await character.waitFor();
     await character.dblclick();
     await waitForSound(1);

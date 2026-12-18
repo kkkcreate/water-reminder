@@ -11,6 +11,7 @@ const fs=require('node:fs'),http=require('node:http'),path=require('node:path'),
    const make=(id,amount,goal)=>({settings:{goal},goals:{[day]:goal},records:[{id:'saved',day,amount}],account:id?{user:{id}}:null});
    window.local=make(null,400,2000);window.remote=make(7,800,1000);window.fixture=structuredClone(local);window.requests=[];window.delay=0;
    window.__TAURI__={core:{invoke:async(command,args)=>{
+    if(command==='layout_floating_ball')return {side:'top',offset:22};
     if(command==='add_floating_ball_water'){
      const origin=fixture.account?.user.id??null;requests.push(args.expectedAccount);
      await new Promise(resolve=>setTimeout(resolve,delay));

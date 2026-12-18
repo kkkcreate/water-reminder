@@ -63,13 +63,34 @@
     const today = next.records.filter(record => record.day === day);
     return {day, today, amount:today.reduce((sum, record) => sum + record.amount, 0), goal:Number(next.goals[goalDay] || next.settings.goal), key:`${day}:${next.account?.user.id ?? 'local'}`};
   }
-  let dismissTimer, dialogRecord;
-  function hideSummary() {
+  let dismissTimer, dialogRecord, expanded = false, sizedFor = companion, resizing = Promise.resolve();
+  function resizeSummary(open) {
+    if (expanded === open && sizedFor === companion) return resizing;
+    expanded = open;
+    sizedFor = companion;
+    const character = companion.character;
+    // 依次处理展开和收起，快速切换角色或开始拖动时以最后一次请求为准。
+    resizing = resizing.then(async () => {
+      const {side, offset} = await api.core.invoke('layout_floating_ball', {open, character});
+      if (open) stage.dataset.summary = side;
+      else delete stage.dataset.summary;
+      stage.style.setProperty('--offset', offset + 'px');
+    }).catch(error => {
+      sizedFor = undefined;
+      console.warn('调整悬浮球窗口失败', error);
+    });
+    return resizing;
+  }
+  function resetSummary() {
     clearTimeout(dismissTimer);
     companionVoice.stop();
     dialogue = undefined;
     dialog.hidden = true;
     dialogRecord = undefined;
+  }
+  function hideSummary() {
+    resetSummary();
+    return resizeSummary(false);
   }
   // 只在悬浮球窗口抽取，按饮水记录的本地日期保存，重启或临时切换角色不重抽。
   function dailyCharacter(day) {
@@ -92,9 +113,9 @@
     const role = value?.character === 'random' ? dailyCharacter(day) : value?.character;
     const next = role === 'kurapika' ? kurapika : miaomiao;
     if (companion !== next) {
-      hideSummary();
       companion.reset();
       companion = next;
+      hideSummary();
       stage.dataset.character = next.character;
       character.setAttribute('aria-label', next.name + '，双击查看今日饮水，按住拖动');
     }
@@ -142,10 +163,12 @@
     if (!state || document.hidden || dragging || (!record && performance.now() < dragUntil)) return;
     const value = summary(state);
     if (value.key !== stateKey) return;
-    hideSummary();
+    resetSummary();
     dialogRecord = record;
     renderSummary(value);
-    dialog.hidden = false;
+    resizeSummary(true).then(() => {
+      if (expanded && stage.dataset.summary) dialog.hidden = false;
+    });
     dismissTimer = setTimeout(hideSummary, 5000);
     if (voiceEnabled) {
       if (!record) companionVoice.activate();
@@ -394,17 +417,25 @@
   stage.addEventListener('pointerdown', event => {
     const target = event.target.closest('#water-ball, #miaomiao');
     if (!target || dragging || event.button !== 0 || !event.isPrimary) return;
-    pointer = {target, id:event.pointerId, x:event.screenX, y:event.screenY, anchor:{x:event.clientX, y:event.clientY}};
+    const rect = stage.getBoundingClientRect();
+    pointer = {target, id:event.pointerId, x:event.screenX, y:event.screenY,
+      anchor:{x:event.clientX - rect.left, y:event.clientY - rect.top}};
     target.setPointerCapture(event.pointerId);
   });
-  stage.addEventListener('pointermove', event => {
+  stage.addEventListener('pointermove', async event => {
     if (!pointer || pointer.id !== event.pointerId) return;
     if (!(event.buttons & 1)) { clearPointer(event); return; }
     if (!dragging) {
       if (Math.hypot(event.screenX - pointer.x, event.screenY - pointer.y) < 5) return;
       dragging = true;
       cancelAnimationFrame(sipRequest); sipPrevious = undefined;
+      const active = pointer;
+      active.resizing = true;
+      await hideSummary();
+      if (pointer !== active) return;
+      active.resizing = false;
     }
+    if (pointer.resizing) return;
     if (window.qingyinMacDrag) {
       // 保留按下时的抓取点，原生层使用指针所在屏幕的工作区。
       api.core.invoke('move_floating_ball', pointer.anchor).catch(error => {

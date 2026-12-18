@@ -22,6 +22,7 @@ const assert=require('node:assert/strict');
    if(initialAmount)fixture.records.push({id:'today',day:new Date().toLocaleDateString('sv-SE'),amount:initialAmount});
    if(new URL(location.href).searchParams.has('hidden')){window.mockHidden=true;Object.defineProperty(document,'hidden',{get:()=>window.mockHidden});}
    window.__TAURI__={core:{invoke:async command=>{
+    if(command==='layout_floating_ball')return {side:'top',offset:22};
     if(command==='move_floating_ball'){window.moves++;return;}
     if(command==='add_floating_ball_water'){
      window.addCalls++;await new Promise(resolve=>setTimeout(resolve,120));
